@@ -7,7 +7,7 @@
 - **项目记忆**：原生自动记忆，按 git 仓库分开存放，一个会话只看到自己项目的记忆。超仓库和它的 submodule 算同一个项目。
 - **全局记忆**：`~/.claude/CLAUDE.md`，每个项目都会加载。
 - **服务端**：带乐观锁的写入，`MEMORY.md` 和 `CLAUDE.md` 冲突时做三方合并，保留完整历史，可以回滚。管理后台用浏览器访问，放在 Cloudflare Access 后面。
-- **适用环境**：cloud session，以及本地 CLI 和桌面端（macOS、Linux、Windows）。
+- **适用环境**：cloud session，本地 CLI 和桌面端（macOS、Linux、Windows），以及 Google Antigravity（Gemini），和 Claude Code 共用同一份记忆。
 
 ## 为什么用这个
 
@@ -29,7 +29,7 @@ Cloud session 每次都在新容器里运行，原生自动记忆默认关闭，
 - **数据自己掌握。** 记忆只存在你的服务端，格式就是原生的 Markdown；官方以后推出云端记忆的话，可以直接导出迁移过去。
 - **分全局和项目两层**，和本地原生的结构一一对应。
 
-更适合别的方案的场景：需要对大量历史做语义检索（claude-mem、Mem0），希望自动记录每次工具调用、不依赖模型自己决定记什么，同一份记忆要给 Codex、Cursor 等其他工具用，或者是团队共享的记忆。
+更适合别的方案的场景：需要对大量历史做语义检索（claude-mem、Mem0），希望自动记录每次工具调用、不依赖模型自己决定记什么，同一份记忆要给 Codex、Cursor 等其他工具用（Antigravity 已支持），或者是团队共享的记忆。
 
 ## 工作原理
 
@@ -79,6 +79,14 @@ printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --url https://memory.ex
 
 `install` 把 hook 合并进 `~/.claude/settings.json`，原有的设置保持不变。第一次同步只合并、不删除，本机已有的记忆可以用 `migrate` 上传。详见 [docs/local.zh-CN.md](docs/local.zh-CN.md)。
 
+## Google Antigravity（Gemini）
+
+```bash
+printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --client agy --url https://memory.example.com --token-stdin
+```
+
+装一个 Antigravity 插件：会话开始时注入项目的 `MEMORY.md` 和写记忆的规则，常驻规则内联全局记忆，每次回复后推送。Gemini 用自己的文件工具写记忆，同步前客户端补齐 frontmatter 和索引行。详见 [docs/antigravity.zh-CN.md](docs/antigravity.zh-CN.md)。
+
 ## 文档
 
 | 文档 | 内容 |
@@ -86,6 +94,7 @@ printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --url https://memory.ex
 | [运维](docs/operations.zh-CN.md) | 管理后台和 Cloudflare Access、迁移旧数据、更新客户端、排错、常用操作、风险和限制、卸载 |
 | [自部署](docs/selfhost.zh-CN.md) | Docker 或 Node，HTTPS，管理后台登录，备份 |
 | [本地](docs/local.zh-CN.md) | 本地 CLI 和桌面端的安装、首次同步、迁移 |
+| [Antigravity](docs/antigravity.zh-CN.md) | Google Antigravity（Gemini）的安装、注入方式、格式检查 |
 | [参考](docs/reference.zh-CN.md) | cloud 集成的依据、目录结构、HTTP 接口和并发规则 |
 | [设计：cloud](docs/design-cloud-v3.md)、[设计：本地](docs/design-local.md) | 设计和测试（英文） |
 

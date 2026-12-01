@@ -29,6 +29,11 @@ MEMSYNC_TOKEN / MEMSYNC_TOKEN_FILE / <config>/memsync/token, and the first sync 
 Extra commands: install [--url U] [--token-stdin | --token-file F], uninstall [--purge],
 migrate [--apply], where [dir]. See docs/design-local.md.
 
+Antigravity mode (`--client agy` on every command, written into the plugin's hook commands): the same sync for
+Google Antigravity; the global file is <state>/memory/CLAUDE.md, inlined by the plugin's always-on rule, project
+memory is <state>/memory/projects/<host>/<owner>/<repo>/, SessionStart prints Antigravity's injectSteps JSON.
+State defaults to ~/.gemini/claude-memory. See docs/antigravity.md.
+
 Error visibility: failures are reported to the user as a hook JSON `systemMessage` (stdout is
 either empty or exactly one JSON object), and a small status event is POSTed to /v1/status
 (queued locally in STATE/status_queue.json when the server can't be reached).

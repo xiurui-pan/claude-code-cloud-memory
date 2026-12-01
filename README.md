@@ -7,7 +7,7 @@ Persistent, cross-session memory for Claude Code in **cloud sessions** (claude.a
 - **Project memory**: native auto-memory, stored per git repository; a session sees only its own project. A superrepo and its submodules are one project.
 - **Global memory**: `~/.claude/CLAUDE.md`, loaded in every project.
 - **Server**: optimistic concurrency, 3-way merge for `MEMORY.md` and `CLAUDE.md`, full history and restore, a browser admin UI behind Cloudflare Access.
-- **Where it runs**: cloud sessions, and the local CLI / desktop app (macOS, Linux, Windows).
+- **Where it runs**: cloud sessions, the local CLI / desktop app (macOS, Linux, Windows), and Google Antigravity (Gemini), sharing one memory with Claude Code.
 
 ## Why this repo
 
@@ -29,7 +29,7 @@ What this repo does differently:
 - **Your data.** Memory lives only on your server, as native Markdown, so it can move to an official cloud memory if one ships.
 - **Global and project layers** that map one to one onto the native local layout.
 
-Pick another tool if you need semantic search over a large history (claude-mem, Mem0), automatic capture of every tool call rather than the model's own judgement, one memory shared with Codex, Cursor and other tools, or team-shared memory.
+Pick another tool if you need semantic search over a large history (claude-mem, Mem0), automatic capture of every tool call rather than the model's own judgement, one memory shared with Codex, Cursor and other tools (Antigravity is supported), or team-shared memory.
 
 ## How it works
 
@@ -79,6 +79,14 @@ printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --url https://memory.ex
 
 `install` merges the hooks into `~/.claude/settings.json` without touching your other settings. The first sync merges and never deletes; `migrate` uploads the memory already on the machine. See [docs/local.md](docs/local.md).
 
+## Google Antigravity (Gemini)
+
+```bash
+printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --client agy --url https://memory.example.com --token-stdin
+```
+
+Installs an Antigravity plugin: SessionStart injects the project's `MEMORY.md` and the rules for writing memory, an always-on rule inlines the global memory, and every reply ends with a push. Gemini writes memory with its own file tools; before each sync the client adds missing frontmatter and index lines. See [docs/antigravity.md](docs/antigravity.md).
+
 ## Documentation
 
 | Doc | Contents |
@@ -86,6 +94,7 @@ printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --url https://memory.ex
 | [Operations](docs/operations.md) | Admin UI and Cloudflare Access, migrating old data, updating the client, troubleshooting, routine operations, risks and limitations, uninstall |
 | [Self-hosting](docs/selfhost.md) | Docker or Node, HTTPS, admin login, backups |
 | [Local](docs/local.md) | Local CLI and desktop app: install, first sync, migration |
+| [Antigravity](docs/antigravity.md) | Google Antigravity (Gemini): install, how memory is injected, format checks |
 | [Reference](docs/reference.md) | Cloud integration facts, repository layout, HTTP API and concurrency rules |
 | [Design: cloud](docs/design-cloud-v3.md), [Design: local](docs/design-local.md) | Design and tests |
 
