@@ -29,6 +29,11 @@ MEMSYNC_TOKEN / MEMSYNC_TOKEN_FILE / <config>/memsync/token, and the first sync 
 Extra commands: install [--url U] [--token-stdin | --token-file F], uninstall [--purge],
 migrate [--apply], where [dir]. See docs/design-local.md.
 
+Antigravity mode (`--client agy` on every command, written into the plugin's hook commands): the same sync for
+Google Antigravity; the global file is <state>/memory/CLAUDE.md, inlined by the plugin's always-on rule, project
+memory is <state>/memory/projects/<host>/<owner>/<repo>/, SessionStart prints Antigravity's injectSteps JSON.
+State defaults to ~/.gemini/claude-memory. See docs/antigravity.md.
+
 Error visibility: failures are reported to the user as a hook JSON `systemMessage` (stdout is
 either empty or exactly one JSON object), and a small status event is POSTed to /v1/status
 (queued locally in STATE/status_queue.json when the server can't be reached).
@@ -144,8 +149,10 @@ def request(method, path, body=None, timeout=TIMEOUT):
     req = urllib.request.Request(URL + path, data=data, method=method)
     req.add_header("content-type", "application/json")
     req.add_header("user-agent", "memsync/3")
-    token = os.environ.get("MEMSYNC_TOKEN")
+    token = (os.environ.get("MEMSYNC_TOKEN") or "").strip().lstrip("\ufeff")
     if token:
+        if not token.isascii() or not token.isprintable():
+            raise ValueError("token is not printable ASCII (check the token file)")  # never echo the value
         req.add_header("authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -724,6 +731,16 @@ def cli_version(session):
     if cache.get("session") == session and cache.get("v") is not None:
         return cache["v"] or None
     ver = ""
+    if MODE == "agy":  # reported as "agy <version>" so the admin panel tells the clients apart
+        exe = shutil.which("agy")
+        if exe:
+            try:
+                out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5).stdout.split()
+                ver = "agy " + out[0] if out else "agy"
+            except (OSError, subprocess.SubprocessError):
+                ver = "agy"
+        write_json(CLI_CACHE, {"session": session, "v": ver or "agy"})
+        return ver or "agy"
     exe = shutil.which("claude") or ("/opt/claude-code/bin/claude" if os.access("/opt/claude-code/bin/claude", os.X_OK) else None)
     if exe:
         try:
@@ -748,6 +765,8 @@ def auto_memory_state(session, hook_in):
     Returns "true" / "false", or "unknown" before the first snapshot exists
     (e.g. at SessionStart).
     """
+    if MODE == "agy":
+        return "n/a"  # Antigravity has no auto-memory switch; the plugin's rule and hook replace it
     cache = read_json(AM_CACHE, {})
     if cache.get("session") == session and cache.get("v") in ("true", "false"):
         return cache["v"]
@@ -930,7 +949,19 @@ def file_lock(path, timeout=None):
 # Local: every project has its own native dir (<config>/projects/<slug>/memory), several sessions in
 # different projects run at once, the token comes from a file / env var. Same server, same layers:
 # only the paths, the lock scope and the first sync differ. See docs/design-local.md.
-MODE = os.environ.get("MEMSYNC_MODE") or ("cloud" if (os.environ.get("CLAUDE_CODE_REMOTE") or os.environ.get("MEMSYNC_DIR")) else "local")
+def _argv_client():
+    """`--client agy` on the command line (hook commands and install/uninstall/where) selects Antigravity mode."""
+    for i, a in enumerate(sys.argv):
+        if a == "--client" and i + 1 < len(sys.argv):
+            return sys.argv[i + 1].lower()
+        if a.startswith("--client="):
+            return a.split("=", 1)[1].lower()
+    return None
+
+
+AGY_CLIENTS = ("agy", "antigravity")
+MODE = ("agy" if (_argv_client() or os.environ.get("MEMSYNC_MODE", "").lower()) in AGY_CLIENTS
+        else os.environ.get("MEMSYNC_MODE") or ("cloud" if (os.environ.get("CLAUDE_CODE_REMOTE") or os.environ.get("MEMSYNC_DIR")) else "local"))
 LOCAL_COMMANDS = ("install", "uninstall", "migrate", "where")
 LOCAL_MARK = "memsync.py"  # hook commands containing this are ours
 LOCAL_HOOKS = (("SessionStart", "pull", 30), ("Stop", "push", 30), ("SessionEnd", "push", 15))
@@ -1066,7 +1097,7 @@ def local_resolve_token(root):
             if os.name == "posix" and os.stat(p).st_mode & 0o077:
                 log(f"warning: token file {p} is readable by other users (chmod 600 it)")
             try:
-                with open(p, encoding="utf-8") as f:
+                with open(p, encoding="utf-8-sig") as f:  # a BOM (Windows PowerShell 5.1 pipes and editors) is not part of the token
                     os.environ["MEMSYNC_TOKEN"] = f.read().strip()
             except OSError:
                 pass
@@ -1210,8 +1241,314 @@ def local_first_sync(session, hook_in):
     return res
 
 
+# ---------- Antigravity mode (Google Antigravity CLI / IDE / app with Gemini) ----------
+# The same server, layers and merge as Claude Code; only the client side differs. Antigravity has no auto-memory, so:
+#   global memory   <state>/memory/CLAUDE.md (header + body), inlined into every conversation by the plugin's
+#                   always-on rule `@[...](path)`; Antigravity rereads rules before each turn
+#   project memory  <state>/memory/projects/<host>/<owner>/<repo>/ (MEMORY.md + topic files), keyed by the git
+#                   remote; the SessionStart hook injects MEMORY.md and the writing rules as a system message
+#   hooks           plugin hooks.json: SessionStart -> pull, Stop -> push (stdin JSON is camelCase)
+#   writes          Gemini edits the files with its own file tools; install allows write_file under <state>/memory
+# Gemini follows written instructions instead of a native memory routine, so before every sync agy_lint() makes
+# the files look like Claude Code's own (frontmatter, one index line per topic file, the global header intact).
+# Line endings need no fix: files are read in text mode, so CRLF written on Windows reaches the server as LF.
+AGY_PLUGIN = "claude-memory"
+AGY_HOOKS = (("SessionStart", "pull", 30), ("Stop", "push", 30))
+AGY_APP_DIRS = ("antigravity-cli", "antigravity", "antigravity-ide")  # <app_data_dir> of the CLI, the app and the IDE
+AGY_INDEX_LINES = 200  # like Claude Code, only the first 200 lines of MEMORY.md are loaded
+AGY_HEADER = """# Global memory (shared with Claude Code, loaded in every project)
+This file is the user's global memory. It is shared with Claude Code and loaded in every project. Edit it directly ({path}) to save:
+- anything the user asks you to remember for all projects or globally;
+- the user's preferences about how you should work (communication, writing style, workflow, review habits)
+  that do not depend on a specific repository, service or system.
+Keep each entry to one short line. Facts, procedures and rules about a specific project, repo, service
+or deployment belong in the project memory directory named at the start of the conversation instead.
+"""
+AGY_PROJECT = """# Project memory (shared with Claude Code)
+This project ({project}) has a persistent memory directory, shared with Claude Code and synced after every reply: {dir}/
+{dir}/MEMORY.md is its index, shown below. Open a topic file with your file tools when it is relevant.
+
+Save to it when you learn something about this repository, service or deployment that a future conversation should know (decisions, conventions, environment facts, pitfalls, how the user wants work done here), or when the user asks you to remember something about this project:
+1. Write one fact per file, {dir}/<short-kebab-case-name>.md, in this format:
+---
+name: <short-kebab-case-name>
+description: <one-line summary, used to decide relevance>
+metadata:
+  type: project | feedback | reference | user
+---
+<the fact; for feedback and project facts add **Why:** and **How to apply:** lines>
+2. Add one line for it to {dir}/MEMORY.md: `- [Title](<file>.md) — <one-line hook>`. MEMORY.md is only an index; never put memory content in it.
+Update an existing file rather than adding a duplicate, and delete memories that turn out to be wrong. Never save secrets, or what the code and git history already record.
+Preferences that hold in every project go to the global memory file {global_file} instead.
+
+## MEMORY.md
+{index}"""
+AGY_GLOBAL_UPDATE = """# Global memory (just synced; replaces the copy of {path} in your rules for this turn)
+{body}"""
+AGY_NO_URL = {
+    "en": "Memory sync is not configured: run `python memsync.py install --client agy --url <server>` once.",
+    "zh": "记忆同步未配置：请运行一次 `python memsync.py install --client agy --url <server>`。",
+}
+
+
+def gemini_home():
+    return Path(os.path.expanduser(os.environ.get("GEMINI_HOME") or "~/.gemini"))
+
+
+def agy_root():
+    return Path(os.path.expanduser(os.environ.get("MEMSYNC_STATE") or str(gemini_home() / "claude-memory")))
+
+
+def agy_mem_root():
+    return agy_root() / "memory"
+
+
+def agy_plugin_dir():
+    return gemini_home() / "config" / "plugins" / AGY_PLUGIN
+
+
+def agy_hook_in(raw):
+    """Antigravity hook stdin (camelCase) -> the keys the shared code reads. The workspace folder decides the
+    project; `cwd` is the fallback."""
+    h = dict(raw)
+    ws = [w for w in (raw.get("workspacePaths") or []) if isinstance(w, str) and w]
+    h["cwd"] = ws[0] if ws else (raw.get("cwd") or os.getcwd())
+    h["session_id"] = raw.get("conversationId") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or ""
+    h["hook_event_name"] = raw.get("hookEventName") or ""
+    h["transcript_path"] = raw.get("transcriptPath")
+    return h
+
+
+def agy_setup(hook_in):
+    """Point the module globals at the Antigravity layout (see the block comment above). Reuses local mode's
+    per-project state, machine-wide global base, token lookup and first sync."""
+    global URL, MEM, STATE, BASE, LAYOUT, NOTIFY, QUEUE, CLI_CACHE, AM_CACHE, GLOBAL_FILE, HEADER, LOCK_PATH, LOCK_TIMEOUT, LOG
+    global load_base, save_base, make_layout, detect_workspace
+    sroot = agy_root()
+    LOCAL["root"], LOCAL["shared_dir"] = None, False
+    LOCAL["state_root"], LOCAL["global_base"] = sroot, sroot / "global_base.json"
+    cfg = read_json(sroot / "config.json", {})
+    URL = (os.environ.get("MEMSYNC_URL") or cfg.get("url") or "").strip().rstrip("/")
+    MSG["no_url"] = AGY_NO_URL[LANG]
+    local_resolve_token(sroot)
+    GLOBAL_FILE = agy_mem_root() / "CLAUDE.md"
+    HEADER = AGY_HEADER.format(path=GLOBAL_FILE.as_posix())
+    load_base, save_base, make_layout, detect_workspace = local_load_base, local_save_base, local_make_layout, local_detect_workspace
+    LOCK_PATH, LOCK_TIMEOUT, LOG = sroot / "lock", LOCAL_LOCK_TIMEOUT, sroot / "sync.log"
+    repos, _top = local_detect_workspace(hook_in)
+    LOCAL["project"] = repos[0]["url"] if repos else None
+    if os.environ.get("MEMSYNC_DIR"):
+        MEM = Path(os.path.expanduser(os.environ["MEMSYNC_DIR"]))
+    elif repos:
+        MEM = agy_mem_root().joinpath("projects", *repos[0]["url"].split("/"))
+    else:
+        MEM = sroot / "state" / "_global" / "memory"  # stays empty: only the global file syncs
+    key = "_global" if not repos else re.sub(r"[^A-Za-z0-9]", "-", repos[0]["url"])[-60:] + "-" + hashlib.sha1(str(MEM).encode("utf-8")).hexdigest()[:8]
+    STATE = sroot / "state" / key
+    BASE, LAYOUT = STATE / "base.json", STATE / "layout.json"
+    NOTIFY, QUEUE, CLI_CACHE, AM_CACHE = STATE / "notify.json", STATE / "status_queue.json", STATE / "cli_version.json", STATE / "auto_memory.json"
+    return MEM
+
+
+def _fm_field(text, key):
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    f = re.search(rf"^{key}:\s*(.+)$", m.group(1), re.M) if m else None
+    return f.group(1).strip().strip("\"'") if f else None
+
+
+def agy_lint():
+    """Make Gemini-written files look like Claude Code's before they are synced: frontmatter on every topic file
+    (name from the file name, description from the first line), an index line in MEMORY.md for every topic file
+    it does not link, and the global file's header back in one exact block. Nothing is deleted. Returns the list
+    of fixes (for the log)."""
+    fixes = []
+    files = local_files()
+    idx = files.get(INDEX)
+    links = set(re.findall(r"\]\((?:\./)?([^)\s]+)\)", idx or ""))
+    add = []
+    for rel, text in sorted(files.items()):
+        if rel == INDEX:
+            continue
+        new = text
+        name = re.sub(r"[^a-z0-9]+", "-", os.path.splitext(rel.rsplit("/", 1)[-1])[0].lower()).strip("-") or "memory"
+        if not re.match(r"^---\n.*?\n---\n", new, re.S):
+            body = new.strip("\n")
+            first = next((l.strip().lstrip("#-* ").strip() for l in body.split("\n") if l.strip()), "") or name
+            new = f"---\nname: {name}\ndescription: {json.dumps(first[:150], ensure_ascii=False)}\nmetadata:\n  type: project\n---\n\n{body}\n"
+            fixes.append(f"frontmatter {rel}")
+        if rel not in links:
+            add.append(f"- [{_fm_field(new, 'name') or name}]({rel}) — {_fm_field(new, 'description') or name}")
+            fixes.append(f"index {rel}")
+        if new != text:
+            write_local(rel, new)
+    if idx is not None or add:
+        i = idx or ""
+        if add:
+            i = (i if not i or i.endswith("\n") else i + "\n") + "\n".join(add) + "\n"
+        if i != idx:
+            write_local(INDEX, i)
+    try:  # global file: the header back in one exact block if an edit disturbed it
+        g = GLOBAL_FILE.read_text(encoding="utf-8")
+        new = g
+        if strip_header(new) == new:
+            hl = {l.rstrip() for l in HEADER.split("\n") if l.strip()}
+            lines = new.split("\n")
+            n = 0
+            while n < len(lines) and (not lines[n].strip() or lines[n].rstrip() in hl):
+                n += 1
+            if n:
+                new = render_global("\n".join(lines[n:]))
+                fixes.append("global header")
+        if new != g:
+            write_text(GLOBAL_FILE, new)
+    except (OSError, UnicodeDecodeError):
+        pass
+    if fixes:
+        log("lint: " + ", ".join(fixes))
+    return fixes
+
+
+def agy_context(msg):
+    """SessionStart system message: project memory (index + how to write it), plus a sync error if there was one.
+    Antigravity assembles the rules for the first turn before SessionStart runs, so when this pull changed the
+    global file, its new body goes into the message too; from the second turn on the rule carries it."""
+    parts = [msg] if msg else []
+    body = read_global()
+    if body is not None and body.strip() and body != LOCAL.get("global_before"):
+        parts.append(AGY_GLOBAL_UPDATE.format(path=GLOBAL_FILE.as_posix(), body=body.rstrip("\n")))
+    if LOCAL.get("project"):
+        try:
+            idx = (MEM / INDEX).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            idx = ""
+        lines = idx.rstrip("\n").split("\n") if idx.strip() else []
+        if len(lines) > AGY_INDEX_LINES:
+            lines = lines[:AGY_INDEX_LINES] + [f"(MEMORY.md has {len(lines)} lines; only the first {AGY_INDEX_LINES} are shown. Keep it short.)"]
+        parts.append(AGY_PROJECT.format(project=LOCAL["project"], dir=MEM.as_posix(), global_file=GLOBAL_FILE.as_posix(),
+                                        index="\n".join(lines) or "(empty)"))
+    return "\n\n".join(parts)
+
+
+def agy_emit(cmd, msg):
+    """Antigravity reads one JSON object on stdout. SessionStart: injectSteps with the project memory. Stop: {} (a
+    Stop hook can only continue the loop, not show a message; push errors surface at the next SessionStart)."""
+    out = {}
+    if cmd == "pull":
+        text = agy_context(msg)
+        if text:
+            out = {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+    elif msg:
+        st = read_json(NOTIFY, {})
+        st["agy_pending_msg"] = msg
+        write_json(NOTIFY, st)
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def agy_take_pending():
+    st = read_json(NOTIFY, {})
+    m = st.pop("agy_pending_msg", None)
+    if m is not None:
+        write_json(NOTIFY, st)
+    return m
+
+
+def agy_rule_text():
+    return f"@[Global memory, shared with Claude Code]({(agy_mem_root() / 'CLAUDE.md').as_posix()})\n"
+
+
+def agy_permission():
+    return f"write_file({agy_mem_root()})"
+
+
+def agy_settings_paths():
+    """settings.json of every Antigravity surface installed here (CLI, app, IDE); the CLI's when none is."""
+    found = [gemini_home() / d / "settings.json" for d in AGY_APP_DIRS if (gemini_home() / d).is_dir()]
+    return found or [gemini_home() / AGY_APP_DIRS[0] / "settings.json"]
+
+
+def agy_install(a):
+    global HEADER
+    sroot = agy_root()
+    cfg = read_json(sroot / "config.json", {})
+    url = (a.url or cfg.get("url") or os.environ.get("MEMSYNC_URL") or "").strip().rstrip("/")
+    if not re.match(r"^https?://[^/\s]+", url):
+        print("install: --url https://your-memory-host is required", file=sys.stderr)
+        return 2
+    spaths = agy_settings_paths()
+    loaded = [(p, load_settings(p)) for p in spaths]  # fails before anything is written
+    for p, s in loaded:
+        perms = s.get("permissions", {})
+        if not isinstance(perms, dict) or not isinstance(perms.get("allow", []), list):
+            raise ValueError(f"{p}: 'permissions.allow' is not a list; fix it first, nothing was changed")
+    sroot.mkdir(parents=True, exist_ok=True)
+    if a.token_stdin:
+        token = sys.stdin.read().strip().lstrip("\ufeff").strip()  # Windows PowerShell 5.1 pipes start with a BOM
+        if not token:
+            print("install: empty token on stdin", file=sys.stderr)
+            return 2
+        write_private(sroot / "token", token + "\n")
+        cfg.pop("token_file", None)
+    elif a.token_file:
+        tf = os.path.abspath(os.path.expanduser(a.token_file))
+        if not os.path.isfile(tf):
+            print(f"install: token file not found: {tf}", file=sys.stderr)
+            return 2
+        cfg["token_file"] = tf
+    cfg["url"] = url
+    write_json(sroot / "config.json", cfg)
+    pd = agy_plugin_dir()
+    (pd / "rules").mkdir(parents=True, exist_ok=True)
+    script = pd / "memsync.py"
+    if os.path.abspath(__file__) != os.path.abspath(str(script)):
+        shutil.copy2(__file__, str(script))
+    write_text(pd / "plugin.json", json.dumps({
+        "name": AGY_PLUGIN, "displayName": "Claude memory", "version": VERSION,
+        "description": "Shares Claude Code's global and project memory with Antigravity through a self-hosted memory server."}, indent=2) + "\n")
+    hooks = {ev: [{"type": "command", "command": hook_command(sys.executable, script, sub + " --client agy"), "timeout": timeout}] for ev, sub, timeout in AGY_HOOKS}
+    write_text(pd / "hooks.json", json.dumps({AGY_PLUGIN: hooks}, indent=2) + "\n")
+    write_text(pd / "rules" / "AGENTS.md", agy_rule_text())
+    gf = agy_mem_root() / "CLAUDE.md"
+    if not gf.exists():  # the rule inlines it from the first turn; the first pull fills in the body
+        HEADER = AGY_HEADER.format(path=gf.as_posix())
+        write_text(gf, HEADER)
+    perm = agy_permission()
+    for p, s in loaded:
+        allow = s.setdefault("permissions", {}).setdefault("allow", [])
+        if perm not in allow:
+            allow.append(perm)
+            save_settings(p, s)
+    have_token = bool(os.environ.get("MEMSYNC_TOKEN")) or any(os.path.isfile(os.path.expanduser(p)) for p in (cfg.get("token_file"), str(sroot / "token")) if p)
+    print(f"memsync installed for Antigravity: plugin {pd}, memory in {agy_mem_root()}, config in {sroot}")
+    print(f"write permission {perm} added to: " + ", ".join(str(p) for p, _ in loaded))
+    if not have_token:
+        print("no token yet: pipe it in (`... install --client agy --token-stdin`) or pass --token-file")
+    return 0
+
+
+def agy_uninstall(purge):
+    pd = agy_plugin_dir()
+    shutil.rmtree(str(pd), ignore_errors=True)
+    perm = agy_permission()
+    for d in AGY_APP_DIRS:
+        p = gemini_home() / d / "settings.json"
+        try:
+            s = load_settings(p)
+        except ValueError:
+            continue
+        allow = (s.get("permissions") or {}).get("allow")
+        if isinstance(allow, list) and perm in allow:
+            allow.remove(perm)
+            save_settings(p, s)
+    if purge:
+        shutil.rmtree(str(agy_root()), ignore_errors=True)
+    print(f"Antigravity plugin {pd} removed" + (f", {agy_root()} (memory copy, state, token) deleted" if purge else f" (memory copy and state kept in {agy_root()}; --purge deletes them)") + ". The server was not touched.")
+    return 0
+
+
 def dispatch(cmd, session, hook_in):
-    if MODE == "local" and load_base() is None:
+    if MODE == "agy":
+        agy_lint()
+    if MODE in ("local", "agy") and load_base() is None:
         return local_first_sync(session, hook_in)
     return do_pull(session, hook_in) if cmd == "pull" else do_push(session, hook_in)
 
@@ -1309,7 +1646,10 @@ def cmd_install(args):
     ap.add_argument("--url")
     ap.add_argument("--token-file", help="existing file holding the token (kept where it is, path recorded)")
     ap.add_argument("--token-stdin", action="store_true", help="read the token from stdin into a private file")
+    ap.add_argument("--client", default="claude", help="claude (default) or agy (Google Antigravity)")
     a = ap.parse_args(args)
+    if MODE == "agy":
+        return agy_install(a)
     sroot = local_state_root()
     cfg = read_json(sroot / "config.json", {})
     url = (a.url or cfg.get("url") or os.environ.get("MEMSYNC_URL") or "").strip().rstrip("/")
@@ -1323,7 +1663,7 @@ def cmd_install(args):
     if os.path.abspath(__file__) != os.path.abspath(str(script)):
         shutil.copy2(__file__, str(script))
     if a.token_stdin:
-        token = sys.stdin.read().strip()
+        token = sys.stdin.read().strip().lstrip("\ufeff").strip()  # Windows PowerShell 5.1 pipes start with a BOM
         if not token:
             print("install: empty token on stdin", file=sys.stderr)
             return 2
@@ -1349,6 +1689,8 @@ def cmd_install(args):
 def cmd_uninstall(args):
     global HEADER
     purge = "--purge" in args
+    if MODE == "agy":
+        return agy_uninstall(purge)
     settings_path = cfg_dir() / "settings.json"
     settings = load_settings(settings_path)
     before = json.dumps(settings, sort_keys=True)
@@ -1392,6 +1734,9 @@ def transcript_cwd(pdir_):
 
 
 def cmd_migrate(args):
+    if MODE == "agy":
+        print("migrate: not needed for Antigravity (it has no memory of its own to upload)", file=sys.stderr)
+        return 2
     apply = "--apply" in args
     base = cfg_dir() / "projects"
     rows = []
@@ -1434,7 +1779,13 @@ def URL_OK():
 
 
 def cmd_where(args):
+    args = [x for i, x in enumerate(args) if not x.startswith("--client") and not (i and args[i - 1] == "--client")]
     root = os.path.abspath(args[0]) if args else os.getcwd()
+    if MODE == "agy":
+        agy_setup({"cwd": root})
+        print(json.dumps({"project_root": root, "project": LOCAL["project"], "memory_dir": str(MEM) if LOCAL["project"] else None,
+                          "global_file": str(GLOBAL_FILE), "plugin": str(agy_plugin_dir()), "state_dir": str(STATE)}, indent=2))
+        return 0
     local_setup({"cwd": root}, root=root)
     repos, top = local_detect_workspace({"cwd": root})
     print(json.dumps({"project_root": root, "git_root": top, "project": repos[0]["url"] if repos else None,
@@ -1462,21 +1813,41 @@ def main():
             hook_in = j if isinstance(j, dict) else {}
         except ValueError:
             pass
+    if MODE == "agy":
+        hook_in = agy_hook_in(hook_in)
     session = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or hook_in.get("session_id") or ""
     if cmd not in ("pull", "push"):
-        print("usage: memsync.py pull|push|install|uninstall|migrate|where", file=sys.stderr)
+        print("usage: memsync.py pull|push|install|uninstall|migrate|where [--client agy]", file=sys.stderr)
         return 0
     if MODE == "local":
         local_setup(hook_in)
+    elif MODE == "agy":
+        try:
+            agy_setup(hook_in)
+        except Exception as e:  # noqa: BLE001  a hook must never break the session
+            log(f"{cmd} setup error: {e!r}")
+            print("{}")
+            return 0
+        if cmd == "pull":
+            LOCAL["global_before"] = read_global()
+            pending = agy_take_pending()
+            if pending:
+                MSG["agy_pending"] = pending
     if not URL:
         # Misconfiguration: say so once per throttle window instead of failing silently.
         st = read_json(NOTIFY, {})
-        if time.time() - st.get("config_shown", 0) >= THROTTLE_SECS:
+        msg = None
+        if time.time() - st.get("config_shown", 0) >= THROTTLE_SECS or MODE == "agy":
             st["config_shown"] = time.time()
             write_json(NOTIFY, st)
-            emit(cmd, hook_in, MSG["no_url"])
+            msg = MSG["no_url"]
         log(f"{cmd}: MEMSYNC_URL is not set")
+        if MODE == "agy":
+            agy_emit(cmd, msg if cmd == "pull" else None)
+        elif msg:
+            emit(cmd, hook_in, msg)
         return 0
+    msg = None
     try:
         STATE.mkdir(parents=True, exist_ok=True)
         with file_lock(LOCK_PATH or STATE / "lock", LOCK_TIMEOUT):
@@ -1500,10 +1871,14 @@ def main():
                 err = err_code if failed else (",".join(sorted({s for _, s in problems})) or None)
                 send_status(cmd, session, hook_in, not failed and not problems, err, res["changes"], reachable, res.get("projects"))
             msg = decide_message(cmd, failed, err_text, res)
-            if msg:
+            if msg and MODE != "agy":
                 emit(cmd, hook_in, msg)
     except Exception as e:  # noqa: BLE001
         log(f"{cmd} internal error: {e!r}")
+    if MODE == "agy":
+        if cmd == "pull" and MSG.get("agy_pending") and not msg:
+            msg = MSG["agy_pending"]
+        agy_emit(cmd, msg)
     return 0
 
 
