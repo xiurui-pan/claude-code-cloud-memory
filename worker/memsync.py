@@ -144,8 +144,10 @@ def request(method, path, body=None, timeout=TIMEOUT):
     req = urllib.request.Request(URL + path, data=data, method=method)
     req.add_header("content-type", "application/json")
     req.add_header("user-agent", "memsync/3")
-    token = os.environ.get("MEMSYNC_TOKEN")
+    token = (os.environ.get("MEMSYNC_TOKEN") or "").strip().lstrip("\ufeff")
     if token:
+        if not token.isascii() or not token.isprintable():
+            raise ValueError("token is not printable ASCII (check the token file)")  # never echo the value
         req.add_header("authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
@@ -1090,7 +1092,7 @@ def local_resolve_token(root):
             if os.name == "posix" and os.stat(p).st_mode & 0o077:
                 log(f"warning: token file {p} is readable by other users (chmod 600 it)")
             try:
-                with open(p, encoding="utf-8") as f:
+                with open(p, encoding="utf-8-sig") as f:  # a BOM (Windows PowerShell 5.1 pipes and editors) is not part of the token
                     os.environ["MEMSYNC_TOKEN"] = f.read().strip()
             except OSError:
                 pass
@@ -1468,7 +1470,7 @@ def agy_install(a):
             raise ValueError(f"{p}: 'permissions.allow' is not a list; fix it first, nothing was changed")
     sroot.mkdir(parents=True, exist_ok=True)
     if a.token_stdin:
-        token = sys.stdin.read().strip()
+        token = sys.stdin.read().strip().lstrip("\ufeff").strip()  # Windows PowerShell 5.1 pipes start with a BOM
         if not token:
             print("install: empty token on stdin", file=sys.stderr)
             return 2
@@ -1649,7 +1651,7 @@ def cmd_install(args):
     if os.path.abspath(__file__) != os.path.abspath(str(script)):
         shutil.copy2(__file__, str(script))
     if a.token_stdin:
-        token = sys.stdin.read().strip()
+        token = sys.stdin.read().strip().lstrip("\ufeff").strip()  # Windows PowerShell 5.1 pipes start with a BOM
         if not token:
             print("install: empty token on stdin", file=sys.stderr)
             return 2

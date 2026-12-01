@@ -198,6 +198,23 @@ await t("server unreachable: SessionStart still injects the local copy plus the 
   assert(srv()[pd + "offline.md"], "pending file pushed after recovery");
 });
 
+await t("a token piped with a BOM (Windows PowerShell 5.1) works; a bad token file never lands in the log", async () => {
+  const C = machine();
+  fs.mkdirSync(path.join(C.g, "antigravity-cli"), { recursive: true });
+  const r = C.py(["install", "--client", "agy", "--url", B, "--token-stdin"], { input: "\ufeffsekret\r\n" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.readFileSync(path.join(C.root, "token"), "utf8"), "sekret\n");
+  assert(C.ctx(C.start(repo)).includes("deploy.md"));
+  fs.writeFileSync(path.join(C.root, "token"), "\ufeffsekret\n");  // a BOM written by an editor
+  C.write("bom.md", "x\n"); C.stop(repo);
+  assert(srv()[pd + "bom.md"]);
+  fs.writeFileSync(path.join(C.root, "token"), "sekrét-ü\n");
+  const ctx = C.ctx(C.start(repo, { conv: "c7" }));
+  assert(/Memory sync|记忆同步/.test(ctx));
+  const logText = fs.readFileSync(path.join(C.root, "sync.log"), "utf8");
+  assert(!logText.includes("sekr"), logText);
+});
+
 await t("where and uninstall: plugin and permission removed, memory copy kept unless --purge", async () => {
   const wh = JSON.parse(A.py(["where", repo, "--client", "agy"]).stdout);
   assert.equal(wh.project, P); assert.equal(wh.memory_dir, A.pdir());
