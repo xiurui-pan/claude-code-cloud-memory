@@ -115,6 +115,10 @@ await t("SessionStart in a repo: pulls, injects MEMORY.md and the writing rules 
   assert.equal(A.read("deploy.md").includes("build, then migrate"), true);
   const g = A.global();
   assert(g.startsWith("# Global memory (shared with Claude Code") && g.endsWith("## Me\n- reply in Chinese\n"));
+  // the rules of this first turn were read before the hook filled the global file: the message carries the body
+  assert(ctx.includes("# Global memory (just synced") && ctx.includes("- reply in Chinese"));
+  const again = A.ctx(A.start(repo, { conv: "c1b" }));
+  assert(!again.includes("# Global memory (just synced"), "unchanged global file: the rule copy is current");
 });
 
 await t("Stop pushes a Gemini-style file: frontmatter and index line added, CRLF arrives as LF; server copy matches", async () => {

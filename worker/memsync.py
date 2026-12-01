@@ -1278,6 +1278,8 @@ Preferences that hold in every project go to the global memory file {global_file
 
 ## MEMORY.md
 {index}"""
+AGY_GLOBAL_UPDATE = """# Global memory (just synced; replaces the copy of {path} in your rules for this turn)
+{body}"""
 AGY_NO_URL = {
     "en": "Memory sync is not configured: run `python memsync.py install --client agy --url <server>` once.",
     "zh": "记忆同步未配置：请运行一次 `python memsync.py install --client agy --url <server>`。",
@@ -1402,8 +1404,13 @@ def agy_lint():
 
 
 def agy_context(msg):
-    """SessionStart system message: project memory (index + how to write it), plus a sync error if there was one."""
+    """SessionStart system message: project memory (index + how to write it), plus a sync error if there was one.
+    Antigravity assembles the rules for the first turn before SessionStart runs, so when this pull changed the
+    global file, its new body goes into the message too; from the second turn on the rule carries it."""
     parts = [msg] if msg else []
+    body = read_global()
+    if body is not None and body.strip() and body != LOCAL.get("global_before"):
+        parts.append(AGY_GLOBAL_UPDATE.format(path=GLOBAL_FILE.as_posix(), body=body.rstrip("\n")))
     if LOCAL.get("project"):
         try:
             idx = (MEM / INDEX).read_text(encoding="utf-8")
@@ -1817,6 +1824,7 @@ def main():
             print("{}")
             return 0
         if cmd == "pull":
+            LOCAL["global_before"] = read_global()
             pending = agy_take_pending()
             if pending:
                 MSG["agy_pending"] = pending
