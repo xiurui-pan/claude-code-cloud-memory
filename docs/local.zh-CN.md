@@ -15,5 +15,5 @@ Windows（PowerShell）：`Invoke-WebRequest https://memory.example.com/client/m
 - **第一次同步只合并。** 一台机器上第一次同步某个项目（或全局文件）时，本地和服务器的内容取并集，两边都不删：只在一边存在的文件复制过去；同名但内容不同的文件，服务器版本留在原名，本地版本改名为 `<名字>.local.md`；`MEMORY.md` 和 `CLAUDE.md` 按行取并集。原文件备份在 `~/.claude/memsync/projects/<key>/backup/`。
 - **已有记忆。** `python3 ~/.claude/memsync/memsync.py migrate` 列出所有能对应到带 `origin` 的 git 仓库的 `~/.claude/projects/*/memory/`（通过 transcript 里记录的 `cwd` 判断）；`migrate --apply` 立即全部同步。平时打开的项目会在第一次会话时由 hook 同步。不是 git 仓库的目录，记忆留在本地，只同步全局文件。
 - **检查和卸载。** `memsync.py where [目录]` 打印某个目录的记忆目录和项目。`memsync.py uninstall` 删除 hook 和写进 `CLAUDE.md` 的开头说明；加 `--purge` 同时删除 `~/.claude/memsync/`（配置、token、状态）。记忆文件不会被动。
-- **限制。** 同一台机器上的多个会话靠文件锁串行。会话启动时 CLI 可能在 hook 拉取完成前就读了 `MEMORY.md`，所以新拉到的内容可能晚一个会话才出现。`MEMSYNC_LANG=zh` 让 hook 提示改成中文。
+- **限制。** 同一台机器上的多个会话靠文件锁串行。会话启动时 CLI 在 hook 拉取完成前就读了 `CLAUDE.md` 和 `MEMORY.md`，所以新拉到的内容晚一个会话才出现；`install` 之后第一次会话完成首次同步，从第二次会话起加载记忆。`MEMSYNC_LANG=zh` 让 hook 提示改成中文。
 - **共用的记忆目录。** 如果用户级 `settings.json` 设了 `autoMemoryDirectory`（所有项目共用一个目录），项目记忆不同步，只同步 `CLAUDE.md`；`memsync.py where` 会显示 `"shared_dir": true`。
