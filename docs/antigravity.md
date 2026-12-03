@@ -25,7 +25,7 @@ Windows (PowerShell): `Invoke-WebRequest https://memory.example.com/client/memsy
 
 Antigravity has no auto-memory of its own, so the plugin supplies what Claude Code does natively:
 
-- **SessionStart** (once per conversation, before the first model call) pulls, then injects one system message: the project's `MEMORY.md` (first 200 lines) and the rules for writing project memory (one fact per file, frontmatter, an index line in `MEMORY.md`). If the pull changed the global file, the message also carries its new body, because Antigravity assembles the first turn's rules before the hook runs.
+- **SessionStart** (once per conversation, before the first model call) pulls, then injects one system message: the project's `MEMORY.md` (first 200 lines), the rules for writing project memory (one fact per file, frontmatter, an index line in `MEMORY.md`), and Claude Code's own "When to access memories" and "Before recommending from memory" sections, word for word. If the pull changed the global file, the message also carries its new body, because Antigravity assembles the first turn's rules before the hook runs.
 - **Rules** are reread before every turn, so the global file Gemini sees is always the one on disk.
 - **Saving.** Gemini writes and edits the files with its own file tools. "Remember for all projects …" goes into the global file, facts about the repo into the project directory.
 - **Stop** (after every reply) pushes. A failed push is retried at the next sync, and its error appears in the next SessionStart message.

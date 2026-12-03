@@ -1266,7 +1266,7 @@ or deployment belong in the project memory directory named at the start of the c
 """
 AGY_PROJECT = """# Project memory (shared with Claude Code)
 This project ({project}) has a persistent memory directory, shared with Claude Code and synced after every reply: {dir}/
-{dir}/MEMORY.md is its index, shown below. Open a topic file with your file tools when it is relevant.
+{dir}/MEMORY.md is its index, shown below; read the topic files with your file tools.
 
 Save to it when you learn something about this repository, service or deployment that a future conversation should know (decisions, conventions, environment facts, pitfalls, how the user wants work done here), or when the user asks you to remember something about this project:
 1. Write one fact per file, {dir}/<short-kebab-case-name>.md, in this format:
@@ -1280,6 +1280,24 @@ metadata:
 2. Add one line for it to {dir}/MEMORY.md: `- [Title](<file>.md) — <one-line hook>`. MEMORY.md is only an index; never put memory content in it.
 Update an existing file rather than adding a duplicate, and delete memories that turn out to be wrong. Never save secrets, or what the code and git history already record.
 Preferences that hold in every project go to the global memory file {global_file} instead.
+
+## When to access memories
+- When memories seem relevant, or the user references prior-conversation work.
+- You MUST access memory when the user explicitly asks you to check, recall, or remember.
+- If the user says to *ignore* or *not use* memory: Do not apply remembered facts, cite, compare against, or mention memory content.
+- Memory records can become stale over time. Use memory as context for what was true at a given point in time. Before answering the user or building assumptions based solely on information in memory records, verify that the memory is still correct and up-to-date by reading the current state of the files or resources. If a recalled memory conflicts with current information, trust what you observe now — and update or remove the stale memory rather than acting on it.
+
+## Before recommending from memory
+
+A memory that names a specific function, file, or flag is a claim that it existed *when the memory was written*. It may have been renamed, removed, or never merged. Before recommending it:
+
+- If the memory names a file path: check the file exists.
+- If the memory names a function or flag: grep for it.
+- If the user is about to act on your recommendation (not just asking about history), verify first.
+
+"The memory says X exists" is not the same as "X exists now."
+
+A memory that summarizes repo state (activity logs, architecture snapshots) is frozen in time. If the user asks about *recent* or *current* state, prefer `git log` or reading the code over recalling the snapshot.
 
 ## MEMORY.md
 {index}"""

@@ -25,7 +25,7 @@ Windows（PowerShell）：先 `Invoke-WebRequest https://memory.example.com/clie
 
 Antigravity 没有自己的自动记忆，插件补上 Claude Code 原生的那部分：
 
-- **SessionStart**（每个对话一次，在第一次调用模型之前）先拉取，再注入一条系统消息：项目的 `MEMORY.md`（前 200 行）和写项目记忆的规则（一个文件一条事实、带 frontmatter、在 `MEMORY.md` 加索引行）。如果这次拉取改了全局文件，消息里也带上新的全局正文，因为 Antigravity 在 hook 运行之前就组装好了第一轮的规则。
+- **SessionStart**（每个对话一次，在第一次调用模型之前）先拉取，再注入一条系统消息：项目的 `MEMORY.md`（前 200 行）、写项目记忆的规则（一个文件一条事实、带 frontmatter、在 `MEMORY.md` 加索引行），以及 Claude Code 原文的 “When to access memories” 和 “Before recommending from memory” 两节。如果这次拉取改了全局文件，消息里也带上新的全局正文，因为 Antigravity 在 hook 运行之前就组装好了第一轮的规则。
 - **规则**每轮都重新读取，所以 Gemini 看到的全局记忆始终是磁盘上的那份。
 - **保存**：Gemini 用自己的文件工具写和改这些文件。“所有项目都记住……”写进全局文件，关于仓库的事实写进项目目录。
 - **Stop**（每次回复结束）推送。推送失败会在下次同步时重试，错误信息出现在下一次 SessionStart 的消息里。
