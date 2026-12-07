@@ -21,6 +21,7 @@ These are the findings the design rests on. They come from reading the Claude Co
 | `worker/store.js` | Shared write path: `writeRow` (sha optimistic lock + history row), `applyOne`, `restoreAt`, `recordStatus`, path rules, 3-way line merge |
 | `worker/layers.js` | Layers: repo URL normalization, `/v1/resolve` and submodule membership, reparenting, layered pull, history-preserving moves, project merge |
 | `worker/migrations/` | Versioned SQL migrations (`NNN_name.sql`), applied by `deploy.sh` and the self-host server |
+| `tools/memsync-ls.py` | Lists projects and files on a server, or exports them all (`--files`, `--export DIR`, `--json`) |
 | `tools/migrate-layers.mjs` | Moves an existing flat store into layers from a JSON plan (dry run by default) |
 | `docs/design-cloud-v3.md` | Design: verified facts, model, algorithms, rollout, tests, limits |
 | `worker/admin.js`, `worker/admin.html` | Admin UI: Access JWT verification, self-host login session or proxy-header auth, `/admin/api/*`, single-file frontend (EN/中文) |
@@ -45,6 +46,7 @@ All endpoints except `/health` and `/client/memsync.py` require `Authorization: 
 | `GET /client/memsync.py` | Download the hook client |
 | `GET /v1/pull` | **No params**: legacy root files only (what v1/v2 clients expect): `{files:[{path,content,sha,modified}]}` |
 | `GET /v1/pull?projects=<pid>,<pid>&global=1` | `global/CLAUDE.md` and the files of those projects |
+| `GET /v1/projects` | Every project `{pid, label, repos:[...], files, bytes, modified}` plus `global:{files, bytes, modified}` (live files only, `bytes` in UTF-8) |
 | `POST /v1/resolve` | `{repos:[{url, submodules:[url...]}]}` → records submodule membership, folds late-learned projects into the parent, returns `{projects:[pid...], map:{url: pid}}` |
 | `POST /v1/move` | `{from, to}`: move one file, history kept; an index onto an index is merged, any other collision is a 409 |
 | `POST /v1/move-prefix` | `{from_prefix, to_prefix}` (both end with `/`): move a folder; name collisions get a `.2` suffix, indexes are merged |

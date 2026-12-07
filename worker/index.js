@@ -7,6 +7,7 @@
 //   GET  /client/memsync.py      public: the hook client (contains no secrets)
 //   GET  /v1/pull                no params: legacy root files only (old clients)
 //   GET  /v1/pull?projects=<pid>,<pid>&global=1   global/CLAUDE.md + those projects' files
+//   GET  /v1/projects            every project: {pid, label, repos, files, bytes, modified} + the global file
 //   POST /v1/resolve {repos:[{url, submodules:[url]}]}   learn submodule membership, -> {projects, map}
 //   POST /v1/push                per-file changes (full server paths), guarded by base_sha
 //   POST /v1/move {from,to}  /  POST /v1/move-prefix {from_prefix,to_prefix}   history-preserving moves
@@ -18,7 +19,7 @@
 
 import CLIENT from "./memsync.py";
 import { MAX_FILE_BYTES, json, sha256Bytes, validPath, applyOne, restoreAt, recordStatus } from "./store.js";
-import { resolveRepos, pullFiles, parsePullParams, movePath, movePrefix } from "./layers.js";
+import { resolveRepos, pullFiles, parsePullParams, movePath, movePrefix, projectOverview } from "./layers.js";
 import { handleAdmin } from "./admin.js";
 
 const MAX_FILES_PER_PUSH = 500;
@@ -35,6 +36,7 @@ export default {
       if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return await handleAdmin(req, env, url);
       if (!(await authorized(req, env))) return json({ error: "unauthorized" }, 401);
       if (req.method === "GET" && url.pathname === "/v1/pull") return await pull(env, url);
+      if (req.method === "GET" && url.pathname === "/v1/projects") return json({ ...(await projectOverview(env)), now: Date.now() });
       if (req.method === "POST" && url.pathname === "/v1/resolve") return await resolve(req, env);
       if (req.method === "POST" && url.pathname === "/v1/move") return await move(req, env);
       if (req.method === "POST" && url.pathname === "/v1/move-prefix") return await moveByPrefix(req, env);

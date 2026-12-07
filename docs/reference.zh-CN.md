@@ -21,6 +21,7 @@ cloud 集成的底层依据、目录结构和 HTTP 接口。返回 [README](../R
 | `worker/store.js` | 共用写入路径：`writeRow`（sha 乐观锁 + 历史行）、`applyOne`、`restoreAt`、`recordStatus`，路径规则，三方行合并 |
 | `worker/layers.js` | 分层：仓库 URL 归一化、`/v1/resolve` 与 submodule 归属、并入父项目、按层 pull、保留历史的移动、合并项目 |
 | `worker/migrations/` | 带版本号的 SQL 迁移（`NNN_name.sql`），由 `deploy.sh` 和自部署服务应用 |
+| `tools/memsync-ls.py` | 列出服务器上的项目和文件，或整库导出（`--files`、`--export DIR`、`--json`） |
 | `tools/migrate-layers.mjs` | 按 JSON 计划把已有的扁平记忆库搬进各层（默认只演练） |
 | `docs/design-cloud-v3.md` | 设计文档：已验证的事实、模型、算法、上线顺序、测试、限制 |
 | `worker/admin.js`、`worker/admin.html` | 管理后台：Access JWT 校验、自部署的登录 session 或代理 header 认证、`/admin/api/*`、单文件前端（EN/中文） |
@@ -45,6 +46,7 @@ cloud 集成的底层依据、目录结构和 HTTP 接口。返回 [README](../R
 | `GET /client/memsync.py` | 下载 hook 客户端 |
 | `GET /v1/pull` | **不带参数**：只返回旧版根目录的文件（v1/v2 客户端依赖这个行为）`{files:[{path,content,sha,modified}]}` |
 | `GET /v1/pull?projects=<pid>,<pid>&global=1` | `global/CLAUDE.md` 和这些项目的文件 |
+| `GET /v1/projects` | 全部项目 `{pid, label, repos:[...], files, bytes, modified}`，另有 `global:{files, bytes, modified}`（只算在用文件，`bytes` 按 UTF-8 字节） |
 | `POST /v1/resolve` | `{repos:[{url, submodules:[url...]}]}` → 记录 submodule 归属，把后来才学到归属的项目并入父项目，返回 `{projects:[pid...], map:{url: pid}}` |
 | `POST /v1/move` | `{from, to}`：移动单个文件并保留历史；索引移到索引上会合并，其他重名返回 409 |
 | `POST /v1/move-prefix` | `{from_prefix, to_prefix}`（都以 `/` 结尾）：移动整个文件夹；重名文件加 `.2` 后缀，索引合并 |
