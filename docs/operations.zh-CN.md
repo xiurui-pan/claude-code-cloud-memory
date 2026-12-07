@@ -92,6 +92,9 @@ node tools/migrate-layers.mjs plan.json --apply    # 执行
 在该环境的 cloud 会话里运行（代理会自动带 token），或者自己加 `-H "Authorization: Bearer $TOKEN"`：
 
 ```bash
+# 全部项目：文件数、大小、最近修改、成员仓库（全局文件单列）
+curl -sS https://memory.example.com/v1/projects | jq -r '.projects[] | [.pid, .files, .bytes, (.repos|join(","))] | @tsv'
+
 # 查看全局记忆加某个项目的记忆（不带参数的 /v1/pull 只返回旧版根目录文件）
 curl -sS "https://memory.example.com/v1/pull?global=1&projects=github.com/owner/repo" | jq -r '.files[] | "== \(.path)\n\(.content)"'
 
@@ -101,6 +104,17 @@ curl -sS "https://memory.example.com/v1/history?limit=20" | jq -c '.history[] | 
 # 回滚到某个时间点（毫秒时间戳）
 curl -sS -X POST -d '{"at": 1790000000000}' https://memory.example.com/v1/restore
 ```
+
+**列出全部项目和文件，或整库导出。** `tools/memsync-ls.py`（Python 3.8+，只用标准库）从已安装客户端的状态目录读取地址和 token，也可以用 `--url` 加 `MEMSYNC_TOKEN` / `--token-file` 指定：
+
+```bash
+python3 tools/memsync-ls.py                          # 每个项目一行，另含全局文件
+python3 tools/memsync-ls.py --files                  # 列出每个文件和它的 description
+python3 tools/memsync-ls.py --files -p github.com/owner/repo
+python3 tools/memsync-ls.py --export ./memory-dump   # 按服务器路径写到 ./memory-dump/ 下
+```
+
+服务器需要有 `GET /v1/projects`；旧版 Worker 重新部署之前会返回 404。管理后台里能看到同样的项目列表。
 
 **轮换访问 token。** 生成新 token（`python3 -c "import secrets;print(secrets.token_urlsafe(32))"`），计算 `printf %s "$NEW" | sha256sum`，用 `TOKEN_SHA256=<哈希> ./deploy.sh` 重新部署，再把每个环境里 network secret 的值换成新 token。
 

@@ -223,6 +223,28 @@ export async function listProjects(env) {
   return [...byPid.values()].sort((a, b) => a.pid.localeCompare(b.pid));
 }
 
+// Token-facing overview (GET /v1/projects): every project with its member repos, live file count, size and last
+// change, plus the global file. Projects that only exist as files are included too.
+export async function projectOverview(env) {
+  const projects = await listProjects(env);
+  const { results } = await env.DB.prepare(
+    "SELECT path, LENGTH(CAST(content AS BLOB)) AS bytes, modified FROM files WHERE deleted = 0 AND (path LIKE 'projects/%' OR path = ?)"
+  ).bind(GLOBAL).all();
+  const empty = () => ({ files: 0, bytes: 0, modified: null });
+  const bump = (o, r) => { o.files++; o.bytes += r.bytes; if (o.modified === null || r.modified > o.modified) o.modified = r.modified; };
+  const global = empty();
+  const stats = new Map();
+  for (const r of results) {
+    const c = classify(r.path);
+    if (c.layer === "global") bump(global, r);
+    else if (c.layer === "project") { if (!stats.has(c.pid)) stats.set(c.pid, empty()); bump(stats.get(c.pid), r); }
+  }
+  return {
+    global,
+    projects: projects.map((p) => ({ pid: p.pid, label: p.label, repos: p.repos.map((m) => m.repo), ...(stats.get(p.pid) || empty()) })),
+  };
+}
+
 // Merge project `from` into `into`: files move, every membership row follows (as manual, so a later
 // resolve does not split it again).
 export async function mergeProjects(env, from, into, session = "admin") {

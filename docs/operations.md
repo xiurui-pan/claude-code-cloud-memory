@@ -92,6 +92,9 @@ Status panel badges:
 Run these in a cloud session of the environment (the proxy adds the token), or add `-H "Authorization: Bearer $TOKEN"`:
 
 ```bash
+# every project: files, size, last change, member repos (the global file is listed separately)
+curl -sS https://memory.example.com/v1/projects | jq -r '.projects[] | [.pid, .files, .bytes, (.repos|join(","))] | @tsv'
+
 # all current memories: global + one project (a plain /v1/pull returns only the legacy root files)
 curl -sS "https://memory.example.com/v1/pull?global=1&projects=github.com/owner/repo" | jq -r '.files[] | "== \(.path)\n\(.content)"'
 
@@ -101,6 +104,17 @@ curl -sS "https://memory.example.com/v1/history?limit=20" | jq -c '.history[] | 
 # roll everything back to a point in time (epoch milliseconds)
 curl -sS -X POST -d '{"at": 1790000000000}' https://memory.example.com/v1/restore
 ```
+
+**List projects and files, or export everything.** `tools/memsync-ls.py` (Python 3.8+, standard library) takes the URL and token from the installed client's state directory, or from `--url` and `MEMSYNC_TOKEN` / `--token-file`:
+
+```bash
+python3 tools/memsync-ls.py                          # one line per project, plus the global file
+python3 tools/memsync-ls.py --files                  # every file with its description
+python3 tools/memsync-ls.py --files -p github.com/owner/repo
+python3 tools/memsync-ls.py --export ./memory-dump   # writes ./memory-dump/<server path>
+```
+
+It needs a server that has `GET /v1/projects`; an older Worker answers 404 until it is deployed again. The admin UI lists the same projects.
 
 **Rotate the access token.** Generate a new one (`python3 -c "import secrets;print(secrets.token_urlsafe(32))"`), compute `printf %s "$NEW" | sha256sum`, run `TOKEN_SHA256=<hash> ./deploy.sh`, then replace the value of the network secret in every environment.
 
