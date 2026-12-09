@@ -1607,6 +1607,8 @@ Keep each entry to one short line. Facts, procedures and rules about a specific 
 or deployment belong in the project memory directory instead.
 
 {body}"""
+CODEX_WRITE_NOTE = """## Saving memory
+The memory files named above live outside the workspace on purpose. When something should be remembered, write and edit them directly with your tools; do not skip a save because the path is outside the workspace. If the sandbox refuses the write, tell the user the memory was not saved."""
 CODEX_NO_URL = {
     "en": "Memory sync is not configured: run `python memsync.py install --client codex --url <server>` once (or set MEMSYNC_URL).",
     "zh": "记忆同步未配置：请运行一次 `python memsync.py install --client codex --url <server>`（或设置 MEMSYNC_URL）。",
@@ -1636,6 +1638,7 @@ def codex_context(msg):
     proj = project_context()
     if proj:
         parts.append(proj)
+    parts.append(CODEX_WRITE_NOTE)
     return "\n\n".join(parts)
 
 

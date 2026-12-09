@@ -31,7 +31,7 @@ Windows（PowerShell）：先 `Invoke-WebRequest https://memory.example.com/clie
 
 Codex 不会原生读取 Claude Code 的记忆文件，由 hook 注入：
 
-- **SessionStart**（每个会话一次，在第一次调用模型之前）先拉取，再输出一条包含 `hookSpecificOutput.additionalContext` 的 JSON：里面是完整的全局记忆正文（附 `~/.claude/CLAUDE.md` 路径和写入说明）；如果工作区是带 `origin` 的 git 仓库，还会附上项目的 `MEMORY.md`（前 200 行）、写项目记忆的规则，以及 Claude Code 原文的 “When to access memories” 和 “Before recommending from memory” 两节。Codex 会等 `SessionStart` 跑完再发起首轮模型调用，刚拉下的内容第一轮就能看到。
+- **SessionStart**（每个会话一次，在第一次调用模型之前）先拉取，再输出一条包含 `hookSpecificOutput.additionalContext` 的 JSON：里面是完整的全局记忆正文（附 `~/.claude/CLAUDE.md` 路径和写入说明）；如果工作区是带 `origin` 的 git 仓库，还会附上项目的 `MEMORY.md`（前 200 行）、写项目记忆的规则，以及 Claude Code 原文的 “When to access memories” 和 “Before recommending from memory” 两节。末尾有一段说明：记忆文件放在工作区以外是有意的，该存时直接写（没有这段时，即使是 full-access 会话，Codex 模型也常因路径在工作区外而不写）。Codex 会等 `SessionStart` 跑完再发起首轮模型调用，刚拉下的内容第一轮就能看到。
 - **保存**：Codex 用文件工具直接编辑 `~/.claude/CLAUDE.md` 和 `~/.claude/projects/<slug>/memory/` 下的文件。
 - **Stop**（每次回复结束）不输出任何内容，把本地改动推到服务端。推送失败时，错误信息会暂存下来，在下次 `SessionStart` 的上下文里显示，未推送的文件在下次同步时重试。
 - **每次同步前检查格式**：和 Antigravity 相同。没有 frontmatter 的主题文件补上（name 取文件名，description 取第一行）；`MEMORY.md` 没链接到的主题文件补一行索引；全局文件的说明头被改乱时复原。不删除任何内容，修正记录在 `sync.log` 里，以 `lint:` 开头。

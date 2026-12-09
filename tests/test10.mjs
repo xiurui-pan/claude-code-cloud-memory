@@ -243,6 +243,7 @@ await t("SessionStart in a repo: pulls into Claude native dir, injects global bo
   assert(ctx.includes(`This project (${P})`), "project id named");
   assert(ctx.includes(memPosix), "native memory dir named");
   assert(ctx.includes("- [Deploy](deploy.md) — deploy order"), "MEMORY.md injected");
+  assert(ctx.trimEnd().endsWith("tell the user the memory was not saved."), "write note closes the context");
   assert(A.read(repo, "deploy.md").includes("build, then migrate"), "files land in Claude native dir");
   assert(A.global().includes("- reply in Chinese"));
 
