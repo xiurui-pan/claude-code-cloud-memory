@@ -34,6 +34,11 @@ Google Antigravity; the global file is <state>/memory/CLAUDE.md, inlined by the 
 memory is <state>/memory/projects/<host>/<owner>/<repo>/, SessionStart prints Antigravity's injectSteps JSON.
 State defaults to ~/.gemini/claude-memory. See docs/antigravity.md.
 
+Codex mode (`--client codex` on every command, written into $CODEX_HOME/hooks.json, or MEMSYNC_MODE=codex):
+shares local Claude Code's native memory dir, global ~/.claude/CLAUDE.md and ~/.claude/memsync state; SessionStart
+prints hookSpecificOutput.additionalContext with the global body and project memory, Stop prints nothing, and
+install trusts the hooks via `codex app-server`. See docs/codex.md.
+
 Error visibility: failures are reported to the user as a hook JSON `systemMessage` (stdout is
 either empty or exactly one JSON object), and a small status event is POSTed to /v1/status
 (queued locally in STATE/status_queue.json when the server can't be reached).
@@ -728,7 +733,7 @@ def write_json(path, obj):
 
 def cli_version(session):
     cache = read_json(CLI_CACHE, {})
-    if cache.get("session") == session and cache.get("v") is not None:
+    if cache.get("session") == session and cache.get("mode") == MODE and cache.get("v") is not None:
         return cache["v"] or None
     ver = ""
     if MODE == "agy":  # reported as "agy <version>" so the admin panel tells the clients apart
@@ -739,8 +744,18 @@ def cli_version(session):
                 ver = "agy " + out[0] if out else "agy"
             except (OSError, subprocess.SubprocessError):
                 ver = "agy"
-        write_json(CLI_CACHE, {"session": session, "v": ver or "agy"})
+        write_json(CLI_CACHE, {"session": session, "mode": MODE, "v": ver or "agy"})
         return ver or "agy"
+    if MODE == "codex":
+        exe = codex_bin()
+        if exe:
+            try:
+                out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5).stdout.split()
+                ver = "codex " + out[-1] if out else "codex"
+            except (OSError, subprocess.SubprocessError):
+                ver = "codex"
+        write_json(CLI_CACHE, {"session": session, "mode": MODE, "v": ver or "codex"})
+        return ver or "codex"
     exe = shutil.which("claude") or ("/opt/claude-code/bin/claude" if os.access("/opt/claude-code/bin/claude", os.X_OK) else None)
     if exe:
         try:
@@ -748,7 +763,7 @@ def cli_version(session):
             ver = out[0] if out else ""
         except (OSError, subprocess.SubprocessError):
             pass
-    write_json(CLI_CACHE, {"session": session, "v": ver})
+    write_json(CLI_CACHE, {"session": session, "mode": MODE, "v": ver})
     return ver or None
 
 
@@ -765,8 +780,8 @@ def auto_memory_state(session, hook_in):
     Returns "true" / "false", or "unknown" before the first snapshot exists
     (e.g. at SessionStart).
     """
-    if MODE == "agy":
-        return "n/a"  # Antigravity has no auto-memory switch; the plugin's rule and hook replace it
+    if MODE in ("agy", "codex"):
+        return "n/a"  # Antigravity / Codex have no auto-memory switch; hooks replace it
     cache = read_json(AM_CACHE, {})
     if cache.get("session") == session and cache.get("v") in ("true", "false"):
         return cache["v"]
@@ -950,7 +965,7 @@ def file_lock(path, timeout=None):
 # different projects run at once, the token comes from a file / env var. Same server, same layers:
 # only the paths, the lock scope and the first sync differ. See docs/design-local.md.
 def _argv_client():
-    """`--client agy` on the command line (hook commands and install/uninstall/where) selects Antigravity mode."""
+    """`--client agy|codex` on the command line (hook commands and install/uninstall/where) selects that mode."""
     for i, a in enumerate(sys.argv):
         if a == "--client" and i + 1 < len(sys.argv):
             return sys.argv[i + 1].lower()
@@ -960,7 +975,10 @@ def _argv_client():
 
 
 AGY_CLIENTS = ("agy", "antigravity")
-MODE = ("agy" if (_argv_client() or os.environ.get("MEMSYNC_MODE", "").lower()) in AGY_CLIENTS
+CODEX_CLIENTS = ("codex",)
+_CLIENT = _argv_client() or os.environ.get("MEMSYNC_MODE", "").lower()
+MODE = ("agy" if _CLIENT in AGY_CLIENTS
+        else "codex" if _CLIENT in CODEX_CLIENTS
         else os.environ.get("MEMSYNC_MODE") or ("cloud" if (os.environ.get("CLAUDE_CODE_REMOTE") or os.environ.get("MEMSYNC_DIR")) else "local"))
 LOCAL_COMMANDS = ("install", "uninstall", "migrate", "where")
 LOCAL_MARK = "memsync.py"  # hook commands containing this are ours
@@ -1038,6 +1056,8 @@ def user_auto_memory_dir():
 
 
 def local_project_root(hook_in):
+    if MODE == "codex":
+        return LOCAL["root"] or os.environ.get("MEMSYNC_WORKSPACE") or hook_in.get("cwd") or os.getcwd()
     return LOCAL["root"] or os.environ.get("MEMSYNC_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or hook_in.get("cwd") or os.getcwd()
 
 
@@ -1114,7 +1134,7 @@ def local_setup(hook_in, root=None, native=None):
     LOCAL["state_root"], LOCAL["global_base"] = sroot, sroot / "global_base.json"
     cfg = read_json(sroot / "config.json", {})
     URL = (os.environ.get("MEMSYNC_URL") or cfg.get("url") or "").strip().rstrip("/")
-    MSG["no_url"] = LOCAL_NO_URL[LANG]
+    MSG["no_url"] = CODEX_NO_URL[LANG] if MODE == "codex" else LOCAL_NO_URL[LANG]
     local_resolve_token(sroot)
     GLOBAL_FILE = Path(os.path.expanduser(os.environ.get("MEMSYNC_GLOBAL_FILE") or str(cfg_dir() / "CLAUDE.md")))
     HEADER = LOCAL_HEADER
@@ -1135,6 +1155,7 @@ def local_setup(hook_in, root=None, native=None):
         MEM = native_memory_dir(local_project_root(hook_in))
     else:
         MEM = sroot / "projects" / "_global" / "memory"  # stays empty: only the global file syncs here
+    LOCAL["project"] = repos[0]["url"] if repos else None
     key = "_global" if not repos else re.sub(r"[^A-Za-z0-9]", "-", MEM.parent.name)[-40:] + "-" + hashlib.sha1(str(MEM).encode("utf-8")).hexdigest()[:8]
     STATE = sroot / "projects" / key
     BASE, LAYOUT = STATE / "base.json", STATE / "layout.json"
@@ -1249,13 +1270,13 @@ def local_first_sync(session, hook_in):
 #                   remote; the SessionStart hook injects MEMORY.md and the writing rules as a system message
 #   hooks           plugin hooks.json: SessionStart -> pull, Stop -> push (stdin JSON is camelCase)
 #   writes          Gemini edits the files with its own file tools; install allows write_file under <state>/memory
-# Gemini follows written instructions instead of a native memory routine, so before every sync agy_lint() makes
+# Gemini follows written instructions instead of a native memory routine, so before every sync lint_memory() makes
 # the files look like Claude Code's own (frontmatter, one index line per topic file, the global header intact).
 # Line endings need no fix: files are read in text mode, so CRLF written on Windows reaches the server as LF.
 AGY_PLUGIN = "claude-memory"
 AGY_HOOKS = (("SessionStart", "pull", 30), ("Stop", "push", 30))
 AGY_APP_DIRS = ("antigravity-cli", "antigravity", "antigravity-ide")  # <app_data_dir> of the CLI, the app and the IDE
-AGY_INDEX_LINES = 200  # like Claude Code, only the first 200 lines of MEMORY.md are loaded
+INDEX_LINES = 200  # like Claude Code, only the first 200 lines of MEMORY.md are loaded
 AGY_HEADER = """# Global memory (shared with Claude Code, loaded in every project)
 This file is the user's global memory. It is shared with Claude Code and loaded in every project. Edit it directly ({path}) to save:
 - anything the user asks you to remember for all projects or globally;
@@ -1264,7 +1285,7 @@ This file is the user's global memory. It is shared with Claude Code and loaded 
 Keep each entry to one short line. Facts, procedures and rules about a specific project, repo, service
 or deployment belong in the project memory directory named at the start of the conversation instead.
 """
-AGY_PROJECT = """# Project memory (shared with Claude Code)
+SHARED_PROJECT = """# Project memory (shared with Claude Code)
 This project ({project}) has a persistent memory directory, shared with Claude Code and synced after every reply: {dir}/
 {dir}/MEMORY.md is its index, shown below; read the topic files with your file tools.
 
@@ -1374,8 +1395,8 @@ def _fm_field(text, key):
     return f.group(1).strip().strip("\"'") if f else None
 
 
-def agy_lint():
-    """Make Gemini-written files look like Claude Code's before they are synced: frontmatter on every topic file
+def lint_memory():
+    """Normalize model-written memory files before sync (Antigravity and Codex): frontmatter on every topic file
     (name from the file name, description from the first line), an index line in MEMORY.md for every topic file
     it does not link, and the global file's header back in one exact block. Nothing is deleted. Returns the list
     of fixes (for the log)."""
@@ -1426,6 +1447,21 @@ def agy_lint():
     return fixes
 
 
+def project_context():
+    """Project memory block injected on SessionStart (Antigravity and Codex)."""
+    if not LOCAL.get("project"):
+        return None
+    try:
+        idx = (MEM / INDEX).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        idx = ""
+    lines = idx.rstrip("\n").split("\n") if idx.strip() else []
+    if len(lines) > INDEX_LINES:
+        lines = lines[:INDEX_LINES] + [f"(MEMORY.md has {len(lines)} lines; only the first {INDEX_LINES} are shown. Keep it short.)"]
+    return SHARED_PROJECT.format(project=LOCAL["project"], dir=MEM.as_posix(), global_file=GLOBAL_FILE.as_posix(),
+                                 index="\n".join(lines) or "(empty)")
+
+
 def agy_context(msg):
     """SessionStart system message: project memory (index + how to write it), plus a sync error if there was one.
     Antigravity assembles the rules for the first turn before SessionStart runs, so when this pull changed the
@@ -1434,16 +1470,9 @@ def agy_context(msg):
     body = read_global()
     if body is not None and body.strip() and body != LOCAL.get("global_before"):
         parts.append(AGY_GLOBAL_UPDATE.format(path=GLOBAL_FILE.as_posix(), body=body.rstrip("\n")))
-    if LOCAL.get("project"):
-        try:
-            idx = (MEM / INDEX).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            idx = ""
-        lines = idx.rstrip("\n").split("\n") if idx.strip() else []
-        if len(lines) > AGY_INDEX_LINES:
-            lines = lines[:AGY_INDEX_LINES] + [f"(MEMORY.md has {len(lines)} lines; only the first {AGY_INDEX_LINES} are shown. Keep it short.)"]
-        parts.append(AGY_PROJECT.format(project=LOCAL["project"], dir=MEM.as_posix(), global_file=GLOBAL_FILE.as_posix(),
-                                        index="\n".join(lines) or "(empty)"))
+    proj = project_context()
+    if proj:
+        parts.append(proj)
     return "\n\n".join(parts)
 
 
@@ -1462,9 +1491,9 @@ def agy_emit(cmd, msg):
     print(json.dumps(out, ensure_ascii=False))
 
 
-def agy_take_pending():
+def take_pending_msg(key):
     st = read_json(NOTIFY, {})
-    m = st.pop("agy_pending_msg", None)
+    m = st.pop(key, None)
     if m is not None:
         write_json(NOTIFY, st)
     return m
@@ -1563,10 +1592,230 @@ def agy_uninstall(purge):
     return 0
 
 
+# ---------- Codex mode (OpenAI Codex CLI) ----------
+# Shares local Claude Code's native memory dir, global ~/.claude/CLAUDE.md and ~/.claude/memsync state, so
+# Claude Code and Codex on one machine read and write one local copy with no second replica. Hooks live in
+# $CODEX_HOME/hooks.json (trusted via `codex app-server`), SessionStart injects both the global body and the
+# project index via hookSpecificOutput.additionalContext, and Stop prints nothing.
+CODEX_HOOKS = (("SessionStart", "pull --client codex", 30), ("Stop", "push --client codex", 30))
+CODEX_GLOBAL = """# Global memory (shared with Claude Code, loaded in every project)
+This is the user's global memory, shared with Claude Code and synced after every reply. Edit {path} directly to save:
+- anything the user asks you to remember for all projects or globally;
+- the user's preferences about how you should work (communication, writing style, workflow, review habits)
+  that do not depend on a specific repository, service or system.
+Keep each entry to one short line. Facts, procedures and rules about a specific project, repo, service
+or deployment belong in the project memory directory instead.
+
+{body}"""
+CODEX_NO_URL = {
+    "en": "Memory sync is not configured: run `python memsync.py install --client codex --url <server>` once (or set MEMSYNC_URL).",
+    "zh": "记忆同步未配置：请运行一次 `python memsync.py install --client codex --url <server>`（或设置 MEMSYNC_URL）。",
+}
+
+
+def codex_home():
+    return Path(os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"))
+
+
+def codex_hooks_path():
+    return codex_home() / "hooks.json"
+
+
+def codex_bin():
+    if "MEMSYNC_CODEX_BIN" in os.environ:
+        b = os.environ["MEMSYNC_CODEX_BIN"].strip()
+        return b if b and os.path.isfile(b) and (os.name == "nt" or os.access(b, os.X_OK)) else None
+    return shutil.which("codex")
+
+
+def codex_context(msg):
+    """SessionStart additionalContext: optional sync error, full global memory block, and project block in a repo."""
+    parts = [msg] if msg else []
+    body = read_global()
+    parts.append(CODEX_GLOBAL.format(path=GLOBAL_FILE.as_posix(), body=(body or "").rstrip("\n") or "(empty)"))
+    proj = project_context()
+    if proj:
+        parts.append(proj)
+    return "\n\n".join(parts)
+
+
+def codex_emit(cmd, msg):
+    """Codex SessionStart reads one JSON object with hookSpecificOutput.additionalContext; Stop prints nothing
+    (push errors are saved and shown at the next SessionStart)."""
+    if cmd == "pull":
+        text = codex_context(msg)
+        if text:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}, ensure_ascii=False))
+    elif msg:
+        st = read_json(NOTIFY, {})
+        st["codex_pending_msg"] = msg
+        write_json(NOTIFY, st)
+
+
+def codex_trust_hooks(hooks_path, timeout=30):
+    """Trust our hooks in $CODEX_HOME/hooks.json through `codex app-server` (never hand-edits config.toml).
+    Returns (list_of_trusted_keys, None) on success or (None, reason) on failure."""
+    exe = codex_bin()
+    if not exe:
+        return None, "codex binary not found"
+    import threading
+    proc = None
+    timer = None
+    timed_out = [False]
+    try:
+        proc = subprocess.Popen([exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+
+        def _kill():
+            timed_out[0] = True
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        timer = threading.Timer(timeout, _kill)
+        timer.daemon = True
+        timer.start()
+
+        def send(obj):
+            proc.stdin.write(json.dumps(obj, separators=(",", ":")) + "\n")
+            proc.stdin.flush()
+
+        def recv(req_id):
+            while True:
+                line = proc.stdout.readline()
+                if not line:
+                    if timed_out[0]:
+                        raise TimeoutError("codex app-server timed out")
+                    raise RuntimeError(f"codex app-server exited before answering id={req_id}")
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and m.get("id") == req_id:
+                    if m.get("error") is not None:
+                        raise RuntimeError(f"codex app-server error: {m['error']}")
+                    return m.get("result")
+
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"clientInfo": {"name": "memsync", "version": VERSION}, "capabilities": {"experimentalApi": True}}})
+        recv(1)
+        send({"jsonrpc": "2.0", "method": "initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "hooks/list", "params": {"cwds": [str(hooks_path.parent.resolve())]}})
+        listed = recv(2) or {}
+        target_src = os.path.normcase(os.path.realpath(str(hooks_path)))
+        ours = {}
+        for entry in listed.get("data") or []:
+            for h in (entry.get("hooks") or []) if isinstance(entry, dict) else []:
+                if not isinstance(h, dict):
+                    continue
+                src = h.get("sourcePath") or ""
+                cmd = str(h.get("command") or "")
+                key = h.get("key")
+                chash = h.get("currentHash")
+                if not (key and chash and LOCAL_MARK in cmd):
+                    continue
+                if os.path.normcase(os.path.realpath(src)) != target_src:
+                    continue
+                ours[key] = chash
+        if not ours:
+            return None, "no memsync hooks reported by codex hooks/list"
+        val = {k: {"trusted_hash": h} for k, h in sorted(ours.items())}
+        send({"jsonrpc": "2.0", "id": 3, "method": "config/batchWrite",
+              "params": {"edits": [{"keyPath": "hooks.state", "mergeStrategy": "upsert", "value": val}]}})
+        wres = recv(3)
+        if isinstance(wres, dict) and wres.get("status") not in (None, "ok", "okOverridden"):
+            return None, f"config/batchWrite returned status {wres.get('status')!r}"
+        return sorted(ours), None
+    except Exception as e:  # noqa: BLE001
+        return None, str(e)
+    finally:
+        if timer is not None:
+            timer.cancel()
+        if proc is not None:
+            for stream in (proc.stdin, proc.stdout):
+                try:
+                    if stream:
+                        stream.close()
+                except OSError:
+                    pass
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2)
+            except OSError:
+                pass
+
+
+def codex_install(a):
+    sroot = local_state_root()
+    cfg = read_json(sroot / "config.json", {})
+    url = (a.url or cfg.get("url") or os.environ.get("MEMSYNC_URL") or "").strip().rstrip("/")
+    if not re.match(r"^https?://[^/\s]+", url):
+        print("install: --url https://your-memory-host is required", file=sys.stderr)
+        return 2
+    hooks_path = codex_hooks_path()
+    hooks_cfg = load_settings(hooks_path)  # fails before anything is written
+    if not isinstance(hooks_cfg.get("hooks", {}), dict):
+        raise ValueError(f"{hooks_path}: 'hooks' is not an object; fix it first, nothing was changed")
+    token, tf = None, None
+    if a.token_stdin:
+        token = sys.stdin.read().strip().lstrip("\ufeff").strip()  # Windows PowerShell 5.1 pipes start with a BOM
+        if not token:
+            print("install: empty token on stdin", file=sys.stderr)
+            return 2
+    elif a.token_file:
+        tf = os.path.abspath(os.path.expanduser(a.token_file))
+        if not os.path.isfile(tf):
+            print(f"install: token file not found: {tf}", file=sys.stderr)
+            return 2
+    sroot.mkdir(parents=True, exist_ok=True)
+    script = sroot / "memsync.py"
+    if os.path.abspath(__file__) != os.path.abspath(str(script)):
+        shutil.copy2(__file__, str(script))
+    if token is not None:
+        write_private(sroot / "token", token + "\n")
+        cfg.pop("token_file", None)
+    elif tf is not None:
+        cfg["token_file"] = tf
+    cfg["url"] = url
+    write_json(sroot / "config.json", cfg)
+    merge_hooks(hooks_cfg, lambda sub: hook_command(sys.executable, script, sub), CODEX_HOOKS)
+    save_settings(hooks_path, hooks_cfg)
+    have_token = bool(os.environ.get("MEMSYNC_TOKEN")) or any(os.path.isfile(os.path.expanduser(p)) for p in (cfg.get("token_file"), str(sroot / "token")) if p)
+    print(f"memsync installed for Codex: hooks in {hooks_path}, client and config in {sroot}")
+    trusted, err = codex_trust_hooks(hooks_path)
+    if trusted:
+        print(f"trusted {len(trusted)} Codex hook(s): " + ", ".join(trusted))
+    else:
+        print(f"hooks are written to {hooks_path} but not trusted yet ({err}); open codex and approve them (/hooks), or rerun install")
+    if not have_token:
+        print("no token yet: pipe it in (`... install --client codex --token-stdin`), pass --token-file, or export MEMSYNC_TOKEN where Codex starts")
+    return 0
+
+
+def codex_uninstall():
+    hooks_path = codex_hooks_path()
+    hooks_cfg = load_settings(hooks_path)
+    before = json.dumps(hooks_cfg, sort_keys=True)
+    strip_hooks(hooks_cfg)
+    if json.dumps(hooks_cfg, sort_keys=True) != before:
+        save_settings(hooks_path, hooks_cfg)
+    print(f"Codex hooks removed from {hooks_path} (stale trust entries in {codex_home() / 'config.toml'} are harmless and were left alone). Memory files and shared state in {local_state_root()} were not touched; run `memsync.py uninstall [--purge]` for the shared Claude Code state.")
+    return 0
+
+
 def dispatch(cmd, session, hook_in):
-    if MODE == "agy":
-        agy_lint()
-    if MODE in ("local", "agy") and load_base() is None:
+    if MODE in ("agy", "codex"):
+        lint_memory()
+    if MODE in ("local", "agy", "codex") and load_base() is None:
         return local_first_sync(session, hook_in)
     return do_pull(session, hook_in) if cmd == "pull" else do_push(session, hook_in)
 
@@ -1610,13 +1859,13 @@ def strip_hooks(settings):
     return settings
 
 
-def merge_hooks(settings, command_for):
+def merge_hooks(settings, command_for, specs=LOCAL_HOOKS):
     """Add our hooks to a settings dict (in place), replacing earlier memsync entries, keeping every other hook."""
     if not isinstance(settings.get("hooks", {}), dict):
         raise ValueError("settings.json: 'hooks' is not an object")
     strip_hooks(settings)
     hooks = settings.setdefault("hooks", {})
-    for ev, sub, timeout in LOCAL_HOOKS:
+    for ev, sub, timeout in specs:
         hooks.setdefault(ev, []).append({"hooks": [{"type": "command", "timeout": timeout, "command": command_for(sub)}]})
     return settings
 
@@ -1664,10 +1913,12 @@ def cmd_install(args):
     ap.add_argument("--url")
     ap.add_argument("--token-file", help="existing file holding the token (kept where it is, path recorded)")
     ap.add_argument("--token-stdin", action="store_true", help="read the token from stdin into a private file")
-    ap.add_argument("--client", default="claude", help="claude (default) or agy (Google Antigravity)")
+    ap.add_argument("--client", default="claude", help="claude (default), agy (Google Antigravity), or codex (OpenAI Codex)")
     a = ap.parse_args(args)
     if MODE == "agy":
         return agy_install(a)
+    if MODE == "codex":
+        return codex_install(a)
     sroot = local_state_root()
     cfg = read_json(sroot / "config.json", {})
     url = (a.url or cfg.get("url") or os.environ.get("MEMSYNC_URL") or "").strip().rstrip("/")
@@ -1709,6 +1960,8 @@ def cmd_uninstall(args):
     purge = "--purge" in args
     if MODE == "agy":
         return agy_uninstall(purge)
+    if MODE == "codex":
+        return codex_uninstall()
     settings_path = cfg_dir() / "settings.json"
     settings = load_settings(settings_path)
     before = json.dumps(settings, sort_keys=True)
@@ -1754,6 +2007,9 @@ def transcript_cwd(pdir_):
 def cmd_migrate(args):
     if MODE == "agy":
         print("migrate: not needed for Antigravity (it has no memory of its own to upload)", file=sys.stderr)
+        return 2
+    if MODE == "codex":
+        print("migrate: not needed for Codex (it shares Claude Code's memory directory; run `memsync.py migrate` without --client for Claude Code)", file=sys.stderr)
         return 2
     apply = "--apply" in args
     base = cfg_dir() / "projects"
@@ -1806,9 +2062,12 @@ def cmd_where(args):
         return 0
     local_setup({"cwd": root}, root=root)
     repos, top = local_detect_workspace({"cwd": root})
-    print(json.dumps({"project_root": root, "git_root": top, "project": repos[0]["url"] if repos else None,
-                      "memory_dir": str(user_auto_memory_dir() if LOCAL["shared_dir"] else MEM), "synced": bool(repos),
-                      "shared_dir": LOCAL["shared_dir"], "state_dir": str(STATE)}, indent=2))
+    out = {"project_root": root, "git_root": top, "project": repos[0]["url"] if repos else None,
+           "memory_dir": str(user_auto_memory_dir() if LOCAL["shared_dir"] else MEM), "synced": bool(repos),
+           "shared_dir": LOCAL["shared_dir"], "state_dir": str(STATE)}
+    if MODE == "codex":
+        out["hooks_file"] = str(codex_hooks_path())
+    print(json.dumps(out, indent=2))
     return 0
 
 
@@ -1835,7 +2094,7 @@ def main():
         hook_in = agy_hook_in(hook_in)
     session = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or hook_in.get("session_id") or ""
     if cmd not in ("pull", "push"):
-        print("usage: memsync.py pull|push|install|uninstall|migrate|where [--client agy]", file=sys.stderr)
+        print("usage: memsync.py pull|push|install|uninstall|migrate|where [--client agy|codex]", file=sys.stderr)
         return 0
     if MODE == "local":
         local_setup(hook_in)
@@ -1848,20 +2107,32 @@ def main():
             return 0
         if cmd == "pull":
             LOCAL["global_before"] = read_global()
-            pending = agy_take_pending()
+            pending = take_pending_msg("agy_pending_msg")
             if pending:
                 MSG["agy_pending"] = pending
+    elif MODE == "codex":
+        try:
+            local_setup(hook_in)
+        except Exception as e:  # noqa: BLE001  a hook must never break the session
+            log(f"{cmd} setup error: {e!r}")
+            return 0
+        if cmd == "pull":
+            pending = take_pending_msg("codex_pending_msg")
+            if pending:
+                MSG["codex_pending"] = pending
     if not URL:
         # Misconfiguration: say so once per throttle window instead of failing silently.
         st = read_json(NOTIFY, {})
         msg = None
-        if time.time() - st.get("config_shown", 0) >= THROTTLE_SECS or MODE == "agy":
+        if time.time() - st.get("config_shown", 0) >= THROTTLE_SECS or MODE in ("agy", "codex"):
             st["config_shown"] = time.time()
             write_json(NOTIFY, st)
             msg = MSG["no_url"]
         log(f"{cmd}: MEMSYNC_URL is not set")
         if MODE == "agy":
             agy_emit(cmd, msg if cmd == "pull" else None)
+        elif MODE == "codex":
+            codex_emit(cmd, msg if cmd == "pull" else None)
         elif msg:
             emit(cmd, hook_in, msg)
         return 0
@@ -1889,7 +2160,7 @@ def main():
                 err = err_code if failed else (",".join(sorted({s for _, s in problems})) or None)
                 send_status(cmd, session, hook_in, not failed and not problems, err, res["changes"], reachable, res.get("projects"))
             msg = decide_message(cmd, failed, err_text, res)
-            if msg and MODE != "agy":
+            if msg and MODE not in ("agy", "codex"):
                 emit(cmd, hook_in, msg)
     except Exception as e:  # noqa: BLE001
         log(f"{cmd} internal error: {e!r}")
@@ -1897,6 +2168,10 @@ def main():
         if cmd == "pull" and MSG.get("agy_pending") and not msg:
             msg = MSG["agy_pending"]
         agy_emit(cmd, msg)
+    elif MODE == "codex":
+        if cmd == "pull" and MSG.get("codex_pending") and not msg:
+            msg = MSG["codex_pending"]
+        codex_emit(cmd, msg)
     return 0
 
 
