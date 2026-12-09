@@ -7,7 +7,7 @@ Persistent, cross-session memory for Claude Code in **cloud sessions** (claude.a
 - **Project memory**: native auto-memory, stored per git repository; a session sees only its own project. A superrepo and its submodules are one project.
 - **Global memory**: `~/.claude/CLAUDE.md`, loaded in every project.
 - **Server**: optimistic concurrency, 3-way merge for `MEMORY.md` and `CLAUDE.md`, full history and restore, a browser admin UI behind Cloudflare Access.
-- **Where it runs**: cloud sessions, the local CLI / desktop app (macOS, Linux, Windows), and Google Antigravity (Gemini), sharing one memory with Claude Code.
+- **Where it runs**: cloud sessions, the local CLI / desktop app (macOS, Linux, Windows), Google Antigravity (Gemini), and OpenAI Codex, all sharing one memory with Claude Code.
 
 ## Why this repo
 
@@ -29,7 +29,7 @@ What this repo does differently:
 - **Your data.** Memory lives only on your server, as native Markdown, so it can move to an official cloud memory if one ships.
 - **Global and project layers** that map one to one onto the native local layout.
 
-Pick another tool if you need semantic search over a large history (claude-mem, Mem0), automatic capture of every tool call rather than the model's own judgement, one memory shared with Codex, Cursor and other tools (Antigravity is supported), or team-shared memory.
+Pick another tool if you need semantic search over a large history (claude-mem, Mem0), automatic capture of every tool call rather than the model's own judgement, one memory shared with Cursor and other tools (Antigravity and Codex are supported), or team-shared memory.
 
 ## How it works
 
@@ -87,6 +87,14 @@ printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --client agy --url http
 
 Installs an Antigravity plugin: SessionStart injects the project's `MEMORY.md` and the rules for writing memory, an always-on rule inlines the global memory, and every reply ends with a push. Gemini writes memory with its own file tools; before each sync the client adds missing frontmatter and index lines. See [docs/antigravity.md](docs/antigravity.md).
 
+## OpenAI Codex
+
+```bash
+printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --client codex --url https://memory.example.com --token-stdin
+```
+
+Merges SessionStart and Stop hooks into `$CODEX_HOME/hooks.json` and trusts them via `codex app-server`. Shares local Claude Code's native memory directory, `~/.claude/CLAUDE.md`, and `~/.claude/memsync/` directly on the same machine; SessionStart injects the global body and project index before the first model call, and Stop normalizes and pushes changes. See [docs/codex.md](docs/codex.md).
+
 ## Documentation
 
 | Doc | Contents |
@@ -95,6 +103,7 @@ Installs an Antigravity plugin: SessionStart injects the project's `MEMORY.md` a
 | [Self-hosting](docs/selfhost.md) | Docker or Node, HTTPS, admin login, backups |
 | [Local](docs/local.md) | Local CLI and desktop app: install, first sync, migration |
 | [Antigravity](docs/antigravity.md) | Google Antigravity (Gemini): install, how memory is injected, format checks |
+| [Codex](docs/codex.md) | OpenAI Codex: install, hook trust, sharing with Claude Code, sandbox note |
 | [Reference](docs/reference.md) | Cloud integration facts, repository layout, HTTP API and concurrency rules |
 | [Design: cloud](docs/design-cloud-v3.md), [Design: local](docs/design-local.md) | Design and tests |
 
