@@ -1917,11 +1917,14 @@ def opencode_plugin_path():
 
 
 def opencode_context(msg):
-    """Added to the system prompt: optional sync error, the global memory when this pull changed it (opencode read
-    CLAUDE.md before the pull), and the project block in a repo."""
+    """Added to the system prompt: optional sync error, global memory, and the project block in a repo. opencode reads
+    CLAUDE.md itself (only the change made by this pull is added) unless its own global AGENTS.md exists, which
+    replaces CLAUDE.md."""
     parts = [msg] if msg else []
     body = read_global()
-    if body is not None and body.strip() and body != LOCAL.get("global_before"):
+    if (opencode_config_dir() / "AGENTS.md").is_file():
+        parts.append(CODEX_GLOBAL.format(path=GLOBAL_FILE.as_posix(), body=(body or "").rstrip("\n") or "(empty)"))
+    elif body is not None and body.strip() and body != LOCAL.get("global_before"):
         parts.append(AGY_GLOBAL_UPDATE.format(path=GLOBAL_FILE.as_posix(), body=body.rstrip("\n")))
     proj = project_context()
     if proj:

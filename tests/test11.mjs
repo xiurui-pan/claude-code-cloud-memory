@@ -95,6 +95,13 @@ await t("pull output leaves out global memory that opencode already loaded from 
   assert(ctx.includes("[Deploy](deploy.md)") && !ctx.includes("reply in Chinese"), ctx);
 });
 
+await t("a global AGENTS.md replaces CLAUDE.md in opencode, so pull hands back the whole global memory", async () => {
+  fs.writeFileSync(path.join(home, ".config", "opencode", "AGENTS.md"), "my opencode rules\n");
+  const r = py(["pull", "--client", "opencode"], JSON.stringify({ session_id: "ses_c", cwd: repo }));
+  const ctx = JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+  assert(ctx.includes("reply in Chinese") && ctx.includes("# Global memory"), ctx);
+});
+
 await t("uninstall removes the plugin only", async () => {
   const r = py(["uninstall", "--client", "opencode"]);
   assert.equal(r.status, 0, r.stderr);

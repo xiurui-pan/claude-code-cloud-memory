@@ -16,7 +16,7 @@ A single plugin, `~/.config/opencode/plugins/memsync.js` (`OPENCODE_CONFIG_DIR` 
 ## How a session uses it
 
 - Before the first model request of a session the plugin runs `pull` and adds the project's `MEMORY.md` and the rules for writing memory to the system prompt. The same text goes into every later request of that session.
-- opencode loads `~/.claude/CLAUDE.md` itself, so global memory is added only when this pull changed it.
+- opencode loads `~/.claude/CLAUDE.md` itself, so global memory is added only when this pull changed it. If `~/.config/opencode/AGENTS.md` exists, opencode reads that instead, and the plugin adds the whole global memory.
 - After every turn the plugin starts `push` as a detached process, so it finishes even when `opencode run` exits.
 
 Sync errors are written to `~/.claude/memsync/sync.log`; a push error is also shown to the model in the next session.

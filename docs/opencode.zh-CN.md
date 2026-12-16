@@ -16,7 +16,7 @@ printf '%s' "$MEMORY_TOKEN" | python3 memsync.py install --client opencode --url
 ## 会话里怎么用
 
 - 每个会话第一次请求模型前，插件执行 `pull`，把项目的 `MEMORY.md` 和写记忆的规则加进系统提示词。该会话之后的每次请求都带同一段内容。
-- `~/.claude/CLAUDE.md` 由 opencode 自己读取，只有这次 `pull` 更新了全局记忆时才另外加入。
+- `~/.claude/CLAUDE.md` 由 opencode 自己读取，只有这次 `pull` 更新了全局记忆时才另外加入。如果存在 `~/.config/opencode/AGENTS.md`，opencode 只读它，插件就把全局记忆完整加入。
 - 每个回合结束后，插件以独立进程执行 `push`，`opencode run` 退出也不影响推送。
 
 同步错误记在 `~/.claude/memsync/sync.log`；推送错误还会在下一个会话里告诉模型。
