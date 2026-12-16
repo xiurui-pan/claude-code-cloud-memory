@@ -39,6 +39,10 @@ shares local Claude Code's native memory dir, global ~/.claude/CLAUDE.md and ~/.
 prints hookSpecificOutput.additionalContext with the global body and project memory, Stop prints nothing, and
 install trusts the hooks via `codex app-server`. See docs/codex.md.
 
+opencode mode (`--client opencode`, or MEMSYNC_MODE=opencode): the same shared local copy; install writes a plugin
+into opencode's global config dir that runs pull once per session and push after every turn. opencode loads
+~/.claude/CLAUDE.md itself, so pull only hands back the project memory. See docs/opencode.md.
+
 Error visibility: failures are reported to the user as a hook JSON `systemMessage` (stdout is
 either empty or exactly one JSON object), and a small status event is POSTed to /v1/status
 (queued locally in STATE/status_queue.json when the server can't be reached).
@@ -756,6 +760,16 @@ def cli_version(session):
                 ver = "codex"
         write_json(CLI_CACHE, {"session": session, "mode": MODE, "v": ver or "codex"})
         return ver or "codex"
+    if MODE == "opencode":
+        exe = shutil.which("opencode") or shutil.which("opencode", path=os.path.expanduser("~/.opencode/bin"))
+        if exe:
+            try:  # "opencode v2.5.1"
+                out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5).stdout.split()
+                ver = "opencode " + out[-1].lstrip("v") if out else "opencode"
+            except (OSError, subprocess.SubprocessError):
+                ver = "opencode"
+        write_json(CLI_CACHE, {"session": session, "mode": MODE, "v": ver or "opencode"})
+        return ver or "opencode"
     exe = shutil.which("claude") or ("/opt/claude-code/bin/claude" if os.access("/opt/claude-code/bin/claude", os.X_OK) else None)
     if exe:
         try:
@@ -780,7 +794,7 @@ def auto_memory_state(session, hook_in):
     Returns "true" / "false", or "unknown" before the first snapshot exists
     (e.g. at SessionStart).
     """
-    if MODE in ("agy", "codex"):
+    if MODE in ("agy", "codex", "opencode"):
         return "n/a"  # Antigravity / Codex have no auto-memory switch; hooks replace it
     cache = read_json(AM_CACHE, {})
     if cache.get("session") == session and cache.get("v") in ("true", "false"):
@@ -965,7 +979,7 @@ def file_lock(path, timeout=None):
 # different projects run at once, the token comes from a file / env var. Same server, same layers:
 # only the paths, the lock scope and the first sync differ. See docs/design-local.md.
 def _argv_client():
-    """`--client agy|codex` on the command line (hook commands and install/uninstall/where) selects that mode."""
+    """`--client agy|codex|opencode` on the command line (hook commands and install/uninstall/where) selects that mode."""
     for i, a in enumerate(sys.argv):
         if a == "--client" and i + 1 < len(sys.argv):
             return sys.argv[i + 1].lower()
@@ -976,9 +990,11 @@ def _argv_client():
 
 AGY_CLIENTS = ("agy", "antigravity")
 CODEX_CLIENTS = ("codex",)
+OPENCODE_CLIENTS = ("opencode",)
 _CLIENT = _argv_client() or os.environ.get("MEMSYNC_MODE", "").lower()
 MODE = ("agy" if _CLIENT in AGY_CLIENTS
         else "codex" if _CLIENT in CODEX_CLIENTS
+        else "opencode" if _CLIENT in OPENCODE_CLIENTS
         else os.environ.get("MEMSYNC_MODE") or ("cloud" if (os.environ.get("CLAUDE_CODE_REMOTE") or os.environ.get("MEMSYNC_DIR")) else "local"))
 LOCAL_COMMANDS = ("install", "uninstall", "migrate", "where")
 LOCAL_MARK = "memsync.py"  # hook commands containing this are ours
@@ -1056,7 +1072,7 @@ def user_auto_memory_dir():
 
 
 def local_project_root(hook_in):
-    if MODE == "codex":
+    if MODE in ("codex", "opencode"):
         return LOCAL["root"] or os.environ.get("MEMSYNC_WORKSPACE") or hook_in.get("cwd") or os.getcwd()
     return LOCAL["root"] or os.environ.get("MEMSYNC_WORKSPACE") or os.environ.get("CLAUDE_PROJECT_DIR") or hook_in.get("cwd") or os.getcwd()
 
@@ -1134,7 +1150,7 @@ def local_setup(hook_in, root=None, native=None):
     LOCAL["state_root"], LOCAL["global_base"] = sroot, sroot / "global_base.json"
     cfg = read_json(sroot / "config.json", {})
     URL = (os.environ.get("MEMSYNC_URL") or cfg.get("url") or "").strip().rstrip("/")
-    MSG["no_url"] = CODEX_NO_URL[LANG] if MODE == "codex" else LOCAL_NO_URL[LANG]
+    MSG["no_url"] = {"codex": CODEX_NO_URL, "opencode": OPENCODE_NO_URL}.get(MODE, LOCAL_NO_URL)[LANG]
     local_resolve_token(sroot)
     GLOBAL_FILE = Path(os.path.expanduser(os.environ.get("MEMSYNC_GLOBAL_FILE") or str(cfg_dir() / "CLAUDE.md")))
     HEADER = LOCAL_HEADER
@@ -1448,7 +1464,7 @@ def lint_memory():
 
 
 def project_context():
-    """Project memory block injected on SessionStart (Antigravity and Codex)."""
+    """Project memory block injected on SessionStart (Antigravity, Codex and opencode)."""
     if not LOCAL.get("project"):
         return None
     try:
@@ -1646,7 +1662,7 @@ def codex_emit(cmd, msg):
     """Codex SessionStart reads one JSON object with hookSpecificOutput.additionalContext; Stop prints nothing
     (push errors are saved and shown at the next SessionStart)."""
     if cmd == "pull":
-        text = codex_context(msg)
+        text = opencode_context(msg) if MODE == "opencode" else codex_context(msg)
         if text:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}, ensure_ascii=False))
     elif msg:
@@ -1757,28 +1773,25 @@ def codex_trust_hooks(hooks_path, timeout=30):
                 pass
 
 
-def codex_install(a):
+def install_shared(a):
+    """Client script, URL and token in the state dir shared with local Claude Code. None after printing what is wrong."""
     sroot = local_state_root()
     cfg = read_json(sroot / "config.json", {})
     url = (a.url or cfg.get("url") or os.environ.get("MEMSYNC_URL") or "").strip().rstrip("/")
     if not re.match(r"^https?://[^/\s]+", url):
         print("install: --url https://your-memory-host is required", file=sys.stderr)
-        return 2
-    hooks_path = codex_hooks_path()
-    hooks_cfg = load_settings(hooks_path)  # fails before anything is written
-    if not isinstance(hooks_cfg.get("hooks", {}), dict):
-        raise ValueError(f"{hooks_path}: 'hooks' is not an object; fix it first, nothing was changed")
+        return None
     token, tf = None, None
     if a.token_stdin:
         token = sys.stdin.read().strip().lstrip("\ufeff").strip()  # Windows PowerShell 5.1 pipes start with a BOM
         if not token:
             print("install: empty token on stdin", file=sys.stderr)
-            return 2
+            return None
     elif a.token_file:
         tf = os.path.abspath(os.path.expanduser(a.token_file))
         if not os.path.isfile(tf):
             print(f"install: token file not found: {tf}", file=sys.stderr)
-            return 2
+            return None
     sroot.mkdir(parents=True, exist_ok=True)
     script = sroot / "memsync.py"
     if os.path.abspath(__file__) != os.path.abspath(str(script)):
@@ -1790,9 +1803,21 @@ def codex_install(a):
         cfg["token_file"] = tf
     cfg["url"] = url
     write_json(sroot / "config.json", cfg)
+    have_token = bool(os.environ.get("MEMSYNC_TOKEN")) or any(os.path.isfile(os.path.expanduser(p)) for p in (cfg.get("token_file"), str(sroot / "token")) if p)
+    return sroot, script, have_token
+
+
+def codex_install(a):
+    hooks_path = codex_hooks_path()
+    hooks_cfg = load_settings(hooks_path)  # fails before anything is written
+    if not isinstance(hooks_cfg.get("hooks", {}), dict):
+        raise ValueError(f"{hooks_path}: 'hooks' is not an object; fix it first, nothing was changed")
+    shared = install_shared(a)
+    if not shared:
+        return 2
+    sroot, script, have_token = shared
     merge_hooks(hooks_cfg, lambda sub: hook_command(sys.executable, script, sub), CODEX_HOOKS)
     save_settings(hooks_path, hooks_cfg)
-    have_token = bool(os.environ.get("MEMSYNC_TOKEN")) or any(os.path.isfile(os.path.expanduser(p)) for p in (cfg.get("token_file"), str(sroot / "token")) if p)
     print(f"memsync installed for Codex: hooks in {hooks_path}, client and config in {sroot}")
     trusted, err = codex_trust_hooks(hooks_path)
     if trusted:
@@ -1815,10 +1840,124 @@ def codex_uninstall():
     return 0
 
 
+# ---------- opencode mode ----------
+# Shares the same local copy as Codex mode. opencode has no command hooks, so install writes a small plugin into its
+# global config dir: before the first model request of a session it runs pull and adds the returned text to the
+# system prompt, and after every turn it starts push. opencode loads ~/.claude/CLAUDE.md natively.
+OPENCODE_NO_URL = {
+    "en": "Memory sync is not configured: run `python memsync.py install --client opencode --url <server>` once (or set MEMSYNC_URL).",
+    "zh": "记忆同步未配置：请运行一次 `python memsync.py install --client opencode --url <server>`（或设置 MEMSYNC_URL）。",
+}
+OPENCODE_PLUGIN = """// Written by `memsync.py install --client opencode`; `uninstall --client opencode` removes it.
+import { execFile, spawn } from "node:child_process"
+
+const PYTHON = __PYTHON__
+const SCRIPT = __SCRIPT__
+
+export default {
+  id: "memsync",
+  async setup(ctx) {
+    const sessions = new Map() // sessionID -> { cwd, text: what pull returned }
+
+    const pull = (sessionID, cwd) =>
+      new Promise((resolve) => {
+        const child = execFile(PYTHON, [SCRIPT, "pull", "--client", "opencode"], { timeout: 30000, maxBuffer: 8 << 20 }, (err, stdout) => {
+          try {
+            resolve(JSON.parse(stdout).hookSpecificOutput.additionalContext)
+          } catch {
+            resolve("") // never break the session; details are in memsync's sync.log
+          }
+        })
+        child.stdin.end(JSON.stringify({ session_id: sessionID, cwd }))
+      })
+
+    // Detached: `opencode run` exits right after the turn, the push must outlive it.
+    const push = (sessionID, cwd) => {
+      const child = spawn(PYTHON, [SCRIPT, "push", "--client", "opencode"], { detached: true, stdio: ["pipe", "ignore", "ignore"] })
+      child.on("error", () => {})
+      child.stdin.end(JSON.stringify({ session_id: sessionID, cwd }))
+      child.unref()
+    }
+
+    await ctx.session.hook("context", async (event) => {
+      let entry = sessions.get(event.sessionID)
+      if (!entry) {
+        entry = ctx.session.get({ sessionID: event.sessionID }).then(async (info) => {
+          const cwd = info.location.directory
+          return { cwd, text: await pull(event.sessionID, cwd) }
+        })
+        sessions.set(event.sessionID, entry)
+      }
+      const { text } = await entry
+      if (text) event.system.push({ type: "text", text })
+    })
+
+    // Every plugin instance sees every session's events; only the sessions seen above are ours.
+    void (async () => {
+      for await (const event of ctx.event.subscribe()) {
+        if (!/^session\\.execution\\.(succeeded|failed|interrupted)$/.test(event.type)) continue
+        const entry = sessions.get(event.data.sessionID)
+        if (entry) push(event.data.sessionID, (await entry).cwd)
+      }
+    })()
+  },
+}
+"""
+
+
+def opencode_config_dir():
+    d = os.environ.get("OPENCODE_CONFIG_DIR")
+    if d:
+        return Path(os.path.expanduser(d))
+    return Path(os.path.expanduser(os.environ.get("XDG_CONFIG_HOME") or "~/.config")) / "opencode"
+
+
+def opencode_plugin_path():
+    return opencode_config_dir() / "plugins" / "memsync.js"
+
+
+def opencode_context(msg):
+    """Added to the system prompt: optional sync error, global memory, and the project block in a repo. opencode reads
+    CLAUDE.md itself (only the change made by this pull is added) unless its own global AGENTS.md exists, which
+    replaces CLAUDE.md."""
+    parts = [msg] if msg else []
+    body = read_global()
+    if (opencode_config_dir() / "AGENTS.md").is_file():
+        parts.append(CODEX_GLOBAL.format(path=GLOBAL_FILE.as_posix(), body=(body or "").rstrip("\n") or "(empty)"))
+    elif body is not None and body.strip() and body != LOCAL.get("global_before"):
+        parts.append(AGY_GLOBAL_UPDATE.format(path=GLOBAL_FILE.as_posix(), body=body.rstrip("\n")))
+    proj = project_context()
+    if proj:
+        parts.append(proj)
+    parts.append(CODEX_WRITE_NOTE)
+    return "\n\n".join(parts)
+
+
+def opencode_install(a):
+    shared = install_shared(a)
+    if not shared:
+        return 2
+    sroot, script, have_token = shared
+    plugin = opencode_plugin_path()
+    plugin.parent.mkdir(parents=True, exist_ok=True)
+    plugin.write_text(OPENCODE_PLUGIN.replace("__PYTHON__", json.dumps(sys.executable)).replace("__SCRIPT__", json.dumps(str(script))), encoding="utf-8")
+    print(f"memsync installed for opencode: plugin {plugin}, client and config in {sroot} (restart a running `opencode service`)")
+    if not have_token:
+        print("no token yet: pipe it in (`... install --client opencode --token-stdin`), pass --token-file, or export MEMSYNC_TOKEN where opencode starts")
+    return 0
+
+
+def opencode_uninstall():
+    plugin = opencode_plugin_path()
+    plugin.unlink(missing_ok=True)
+    print(f"opencode plugin removed ({plugin}). Memory files and shared state in {local_state_root()} were not touched.")
+    return 0
+
+
 def dispatch(cmd, session, hook_in):
-    if MODE in ("agy", "codex"):
+    if MODE in ("agy", "codex", "opencode"):
         lint_memory()
-    if MODE in ("local", "agy", "codex") and load_base() is None:
+    if MODE in ("local", "agy", "codex", "opencode") and load_base() is None:
         return local_first_sync(session, hook_in)
     return do_pull(session, hook_in) if cmd == "pull" else do_push(session, hook_in)
 
@@ -1916,12 +2055,14 @@ def cmd_install(args):
     ap.add_argument("--url")
     ap.add_argument("--token-file", help="existing file holding the token (kept where it is, path recorded)")
     ap.add_argument("--token-stdin", action="store_true", help="read the token from stdin into a private file")
-    ap.add_argument("--client", default="claude", help="claude (default), agy (Google Antigravity), or codex (OpenAI Codex)")
+    ap.add_argument("--client", default="claude", help="claude (default), agy (Google Antigravity), codex (OpenAI Codex), or opencode")
     a = ap.parse_args(args)
     if MODE == "agy":
         return agy_install(a)
     if MODE == "codex":
         return codex_install(a)
+    if MODE == "opencode":
+        return opencode_install(a)
     sroot = local_state_root()
     cfg = read_json(sroot / "config.json", {})
     url = (a.url or cfg.get("url") or os.environ.get("MEMSYNC_URL") or "").strip().rstrip("/")
@@ -1965,6 +2106,8 @@ def cmd_uninstall(args):
         return agy_uninstall(purge)
     if MODE == "codex":
         return codex_uninstall()
+    if MODE == "opencode":
+        return opencode_uninstall()
     settings_path = cfg_dir() / "settings.json"
     settings = load_settings(settings_path)
     before = json.dumps(settings, sort_keys=True)
@@ -2011,8 +2154,8 @@ def cmd_migrate(args):
     if MODE == "agy":
         print("migrate: not needed for Antigravity (it has no memory of its own to upload)", file=sys.stderr)
         return 2
-    if MODE == "codex":
-        print("migrate: not needed for Codex (it shares Claude Code's memory directory; run `memsync.py migrate` without --client for Claude Code)", file=sys.stderr)
+    if MODE in ("codex", "opencode"):
+        print("migrate: not needed for Codex or opencode (they share Claude Code's memory directory; run `memsync.py migrate` without --client for Claude Code)", file=sys.stderr)
         return 2
     apply = "--apply" in args
     base = cfg_dir() / "projects"
@@ -2070,6 +2213,8 @@ def cmd_where(args):
            "shared_dir": LOCAL["shared_dir"], "state_dir": str(STATE)}
     if MODE == "codex":
         out["hooks_file"] = str(codex_hooks_path())
+    if MODE == "opencode":
+        out["plugin"] = str(opencode_plugin_path())
     print(json.dumps(out, indent=2))
     return 0
 
@@ -2097,7 +2242,7 @@ def main():
         hook_in = agy_hook_in(hook_in)
     session = os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID") or hook_in.get("session_id") or ""
     if cmd not in ("pull", "push"):
-        print("usage: memsync.py pull|push|install|uninstall|migrate|where [--client agy|codex]", file=sys.stderr)
+        print("usage: memsync.py pull|push|install|uninstall|migrate|where [--client agy|codex|opencode]", file=sys.stderr)
         return 0
     if MODE == "local":
         local_setup(hook_in)
@@ -2113,13 +2258,15 @@ def main():
             pending = take_pending_msg("agy_pending_msg")
             if pending:
                 MSG["agy_pending"] = pending
-    elif MODE == "codex":
+    elif MODE in ("codex", "opencode"):
         try:
             local_setup(hook_in)
         except Exception as e:  # noqa: BLE001  a hook must never break the session
             log(f"{cmd} setup error: {e!r}")
             return 0
         if cmd == "pull":
+            if MODE == "opencode":
+                LOCAL["global_before"] = read_global()
             pending = take_pending_msg("codex_pending_msg")
             if pending:
                 MSG["codex_pending"] = pending
@@ -2127,14 +2274,14 @@ def main():
         # Misconfiguration: say so once per throttle window instead of failing silently.
         st = read_json(NOTIFY, {})
         msg = None
-        if time.time() - st.get("config_shown", 0) >= THROTTLE_SECS or MODE in ("agy", "codex"):
+        if time.time() - st.get("config_shown", 0) >= THROTTLE_SECS or MODE in ("agy", "codex", "opencode"):
             st["config_shown"] = time.time()
             write_json(NOTIFY, st)
             msg = MSG["no_url"]
         log(f"{cmd}: MEMSYNC_URL is not set")
         if MODE == "agy":
             agy_emit(cmd, msg if cmd == "pull" else None)
-        elif MODE == "codex":
+        elif MODE in ("codex", "opencode"):
             codex_emit(cmd, msg if cmd == "pull" else None)
         elif msg:
             emit(cmd, hook_in, msg)
@@ -2163,7 +2310,7 @@ def main():
                 err = err_code if failed else (",".join(sorted({s for _, s in problems})) or None)
                 send_status(cmd, session, hook_in, not failed and not problems, err, res["changes"], reachable, res.get("projects"))
             msg = decide_message(cmd, failed, err_text, res)
-            if msg and MODE not in ("agy", "codex"):
+            if msg and MODE not in ("agy", "codex", "opencode"):
                 emit(cmd, hook_in, msg)
     except Exception as e:  # noqa: BLE001
         log(f"{cmd} internal error: {e!r}")
@@ -2171,7 +2318,7 @@ def main():
         if cmd == "pull" and MSG.get("agy_pending") and not msg:
             msg = MSG["agy_pending"]
         agy_emit(cmd, msg)
-    elif MODE == "codex":
+    elif MODE in ("codex", "opencode"):
         if cmd == "pull" and MSG.get("codex_pending") and not msg:
             msg = MSG["codex_pending"]
         codex_emit(cmd, msg)
