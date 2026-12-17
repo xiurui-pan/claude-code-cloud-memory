@@ -16,7 +16,6 @@ import recall
 from recall import atomic, exchange
 
 VERSION = "4"
-LOCAL_MARK = "recall.py"
 
 
 def codex_bin():
@@ -211,6 +210,19 @@ def install():
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
     base = home / "recall"
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "nt":
+        # An elevated SSH install can leave OWNER RIGHTS pointing to Administrators.
+        # Grant only the installing user's SID access from a normal interactive login.
+        import csv
+
+        identity = subprocess.check_output(["whoami.exe", "/user", "/fo", "csv", "/nh"])
+        sid = next(csv.reader(identity.decode("ascii", errors="replace").splitlines()))[
+            -1
+        ]
+        subprocess.run(
+            ["icacls.exe", str(base), "/grant:r", f"*{sid}:(OI)(CI)M"], check=True
+        )
+
     root = home / "memories_v2"
     notes = root / "extensions/ad_hoc/notes"
     notes.mkdir(parents=True, exist_ok=True)

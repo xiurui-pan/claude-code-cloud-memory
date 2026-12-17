@@ -14,7 +14,7 @@ python3 codex/install.py --url https://memory.example.org --token-file /path/to/
 
 ## 日常使用
 
-会话启动和每轮结束时同步。后台稍后提取的经验在本机下次同步时上传。可运行 `python3 ~/.codex/recall/recall.py` 立即同步，在同目录 status.json 查看最近结果。
+启动会话时交换记忆，每轮结束时仅上传增量。可定期运行 `python3 ~/.codex/recall/recall.py --flush` 上传空闲期间产生的经验。后台稍后提取的经验在本机下次同步时上传。可运行 `python3 ~/.codex/recall/recall.py` 立即同步，在同目录 status.json 查看最近结果。
 
 现有新增笔记目录下的 Markdown、安装后有更新的对话所产生的非空记忆提取结果会上传。请只在可信设备间使用。纠正和撤销追加新记录，本地删除文件不会清除其他副本。安装时另行下载历史资料。完整会话、摘要、数据库、Git 状态和本机权限配置均不复制。
 
