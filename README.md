@@ -23,3 +23,5 @@ Omit the agy option for Codex alone. Repeat it for each independent Antigravity 
 A session start exchanges records and a stop uploads new records by SHA-256 under the dedicated project `codex.local/shared/v2`. Late extractions are sent on the next sync from that device. For idle devices, schedule `python3 ~/.codex/recall/recall.py --flush` to upload new extracts. Run `python3 ~/.codex/recall/recall.py` manually to sync now. Inspect `~/.codex/recall/status.json` for the last result. Network errors leave local work in place. Every sync reads the active collection. This is intended for personal use.
 
 The native v2 layout, Git baseline and extraction table are version-dependent. Recheck them after upgrades. The agent decides what to record. Keep mandatory instructions in AGENTS.md. For regression tests run `python3 -m unittest discover -s codex`.
+
+[Codex](docs/codex.md) · [Antigravity CLI](docs/antigravity.md)

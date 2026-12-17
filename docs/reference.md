@@ -1,5 +1,7 @@
 # Reference
 
+> Server details still apply. Client examples are for the legacy release. [Current setup](../README.md)
+
 How the cloud integration works under the hood, the repository layout, and the HTTP API. Back to [README](../README.md).
 
 ## Why this works in cloud sessions

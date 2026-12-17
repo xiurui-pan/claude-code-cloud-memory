@@ -19,3 +19,5 @@ python3 codex/install.py --url https://memory.example.org --token-file /path/to/
 现有新增笔记目录下的 Markdown、安装后有更新的对话所产生的非空记忆提取结果会上传。请只在可信设备间使用。纠正和撤销追加新记录，本地删除文件不会清除其他副本。安装时另行下载历史资料。完整会话、摘要、数据库、Git 状态和本机权限配置均不复制。
 
 当前实现读取 Codex v2 的内部目录和提取表，升级后应复测。运行 `python3 -m unittest discover -s codex` 执行回归测试。
+
+[Codex](docs/codex.zh-CN.md) · [Antigravity CLI](docs/antigravity.zh-CN.md)

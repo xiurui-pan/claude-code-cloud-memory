@@ -1,5 +1,7 @@
 # 运维
 
+> 服务端说明仍可参考，客户端示例适用于旧版。[当前安装说明](../README.zh-CN.md)
+
 管理后台、迁移、更新客户端、排错、日常运维、风险和卸载。返回 [README](../README.zh-CN.md)。
 
 ## 管理后台和 Cloudflare Access

@@ -1,5 +1,7 @@
 # Operations
 
+> Server details still apply. Client examples are for the legacy release. [Current setup](../README.md)
+
 Admin UI, migration, client updates, troubleshooting, day-to-day operations, risks and uninstall. Back to [README](../README.md).
 
 ## Admin UI and Cloudflare Access

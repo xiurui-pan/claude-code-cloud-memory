@@ -1,5 +1,7 @@
 # Design: local Claude Code (CLI and desktop) support
 
+> Legacy client archive. [Current setup](../README.md)
+
 Status: implemented in `worker/memsync.py` (local mode), tests in `tests/test7.mjs`. Usage: [local.md](local.md). Builds on [design-cloud-v3.md](design-cloud-v3.md); the server is unchanged. Names in examples are generic.
 
 ## 1. Problem

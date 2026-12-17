@@ -1,5 +1,7 @@
 # Self-hosting
 
+> Server details still apply. Client examples are for the legacy release. [Current setup](../README.md)
+
 Run the server on your own machine instead of Cloudflare. Back to [README](../README.md).
 
 ## Self-hosting (alternative)

@@ -1,5 +1,7 @@
 # opencode
 
+> Legacy client archive. [Current setup](../README.md)
+
 The same server and memory work in [opencode](https://opencode.ai) v2. On a machine that also runs local Claude Code or Codex, they share one local copy: `~/.claude/CLAUDE.md`, each project's `~/.claude/projects/<project>/memory/`, and `~/.claude/memsync/`. Verified on `opencode v2.5.1` (`opencode run` and `opencode serve`).
 
 ```bash

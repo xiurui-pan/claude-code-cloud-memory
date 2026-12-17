@@ -1,5 +1,7 @@
 # 本地 Claude Code（CLI 和桌面端）
 
+> 旧版客户端档案。[当前安装说明](../README.zh-CN.md)
+
 同一台服务器、同一份记忆也可以在你自己的电脑上用（macOS、Linux、Windows，只依赖 Python 3 标准库）。本地会话沿用 Claude Code 原生的目录结构：项目记忆在 `~/.claude/projects/<项目>/memory/`（不覆盖 `autoMemoryDirectory`），全局记忆在 `~/.claude/CLAUDE.md`。设计和依据见 [design-local.md](design-local.md)。
 
 ```bash

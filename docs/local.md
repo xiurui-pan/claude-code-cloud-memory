@@ -1,5 +1,7 @@
 # Local Claude Code (CLI and desktop app)
 
+> Legacy client archive. [Current setup](../README.md)
+
 The same server and the same memory also work on your own machine (macOS, Linux, Windows; Python 3 standard library only). Local sessions keep Claude Code's native layout: project memory in `~/.claude/projects/<project>/memory/` (nothing overrides `autoMemoryDirectory`), global memory in `~/.claude/CLAUDE.md`. Design and evidence: [design-local.md](design-local.md).
 
 ```bash

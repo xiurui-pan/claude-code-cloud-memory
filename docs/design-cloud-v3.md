@@ -1,5 +1,7 @@
 # Design v3: project memory and global memory for cloud sessions
 
+> Legacy client archive. [Current setup](../README.md)
+
 Status: implemented (server, client v3, admin UI, migration tool). Scope is cloud sessions only; the local CLI is on the roadmap (section 12). All names in examples are generic: `github.com/acme/platform` is a superrepo with submodules `acme/api` and `acme/chat`.
 
 ## 1. Goals

@@ -1,5 +1,7 @@
 # opencode
 
+> 旧版客户端档案。[当前安装说明](../README.zh-CN.md)
+
 同一个服务端和同一份记忆也支持 [opencode](https://opencode.ai) v2。本机同时装了本地 Claude Code 或 Codex 时，它们共用同一份本地文件：`~/.claude/CLAUDE.md`、各项目的 `~/.claude/projects/<项目>/memory/` 和 `~/.claude/memsync/`。在 `opencode v2.5.1` 上实测过 `opencode run` 和 `opencode serve`。
 
 ```bash

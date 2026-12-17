@@ -1,5 +1,7 @@
 # 参考
 
+> 服务端说明仍可参考，客户端示例适用于旧版。[当前安装说明](../README.zh-CN.md)
+
 cloud 集成的底层依据、目录结构和 HTTP 接口。返回 [README](../README.zh-CN.md)。
 
 ## 为什么在 cloud 里能这样做
