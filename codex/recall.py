@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -85,7 +86,71 @@ def library(home, request=api):
     return len(rows)
 
 
+def pending_index(home):
+    """Expose a file-only lookup path even before the first consolidation."""
+    root = home / "memories_v2"
+    notes = root / "extensions/ad_hoc/notes"
+    changed = None
+    if (root / ".git").exists():
+        try:
+            result = subprocess.run(
+                [
+                    "git",
+                    "--no-optional-locks",
+                    "-C",
+                    str(root),
+                    "ls-files",
+                    "-z",
+                    "--modified",
+                    "--others",
+                    "--exclude-standard",
+                    "--",
+                    "extensions/ad_hoc/notes",
+                ],
+                capture_output=True,
+                timeout=3,
+                check=True,
+                env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            )
+            changed = set(result.stdout.decode("utf8").split("\0"))
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            pass  # No usable baseline: include every local note.
+    rows = []
+    for path in notes.glob("*.md"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if changed is not None and path.relative_to(root).as_posix() not in changed:
+            continue
+        text = " ".join(path.read_text(encoding="utf8").split())
+        if text:
+            rows.append((path.stat().st_mtime_ns, path.name, text[:160]))
+    title = (
+        "Unconsolidated notes"
+        if changed is not None
+        else "All notes (baseline unavailable)"
+    )
+    lines = [
+        f"# {title}",
+        f"Directory: {notes.as_posix()}",
+        "Excerpts only. Arrival order does not determine precedence.",
+    ]
+    lines.extend(
+        f"- {name} | {preview}" for _, name, preview in sorted(rows, reverse=True)
+    )
+    dest = home / "recall/pending.md"
+    content = "\n".join(lines) + "\n"
+    if not dest.exists() or dest.read_text(encoding="utf8") != content:
+        atomic(dest, content)
+
+
 def exchange(home, since, request=api, *, flush=False):
+    try:
+        return _exchange(home, since, request, flush=flush)
+    finally:
+        pending_index(home)
+
+
+def _exchange(home, since, request=api, *, flush=False):
     notes = home / "memories_v2/extensions/ad_hoc/notes"
     notes.mkdir(parents=True, exist_ok=True)
     manifest = home / "recall" / "uploaded.json"

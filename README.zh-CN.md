@@ -21,3 +21,9 @@ python3 codex/install.py --url https://memory.example.org --token-file /path/to/
 当前实现读取 Codex v2 的内部目录和提取表，升级后应复测。运行 `python3 -m unittest discover -s codex` 执行回归测试。
 
 [Codex](docs/codex.zh-CN.md) · [Antigravity CLI](docs/antigravity.zh-CN.md)
+
+## 待整理笔记和规则优先级
+
+同步脚本依据 Codex 本机 Git 基线生成 `~/.codex/recall/pending.md`。本机还没有基线或无法读取基线时，索引列出全部笔记。索引只含文件名和短摘录，不参与跨设备同步。即使网络请求失败，脚本也会更新本机索引。agy 通过文件读取工具查看索引和相关正文，不需要运行 Git，也无需开放命令权限。
+
+`--rules` 只放长期不变的要求，例如操作授权和明确的项目限制。模型选择等会变化的偏好保存在记忆中。适用范围内最新的用户明确纠正优先于旧摘要和模型推断。文件到达本机的先后顺序不代表决定的先后。记忆不会授予操作权限。

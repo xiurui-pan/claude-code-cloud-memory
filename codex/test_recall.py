@@ -87,3 +87,59 @@ class Tests(unittest.TestCase):
         self.assertEqual(recall.exchange(self.a, 10, self.api, flush=True)["sent"], 1)
         self.assertEqual(recall.exchange(self.a, 10, offline, flush=True)["sent"], 0)
         self.assertEqual(self.sync(self.b)["received"], 1)
+
+    def test_index_before_and_after_consolidation(self):
+        import subprocess
+
+        root = self.a / "memories_v2"
+        index = self.a / "recall/pending.md"
+        note = self.notes(self.a) / "scope.md"
+        note.write_text("old", encoding="utf8")
+        self.sync(self.a)
+        self.assertIn("old", index.read_text())
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(root), *args], check=True)
+
+        git("init", "-q")
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "baseline",
+        )
+        self.sync(self.a)
+        self.assertNotIn("scope.md", index.read_text())
+        note.write_text("revised", encoding="utf8")
+        (self.notes(self.a) / "other.md").write_text("new")
+
+        def offline(*args):
+            raise OSError()
+
+        with self.assertRaises(OSError):
+            recall.exchange(self.a, 10, offline)
+        self.assertIn("revised", index.read_text())
+        self.assertIn("other.md", index.read_text())
+
+    def test_upgrade_rules(self):
+        from install import configure_guidance, read_json
+
+        agy = self.b
+        ap = self.a / "AGENTS.md"
+        ap.write_text("keep me\n<!-- recall-v2 -->old policy<!-- /recall-v2 -->")
+        for _ in range(2):
+            configure_guidance(self.a, [agy], "stable policy")
+        self.assertIn("keep me", ap.read_text())
+        self.assertNotIn("old policy", ap.read_text())
+        plugin = (agy / "config/plugins/recall/rules/AGENTS.md").read_text()
+        self.assertIn("pending.md", plugin)
+        self.assertNotIn("ls-files", plugin)
+        perms = read_json(agy / "antigravity-cli/settings.json")["permissions"]["allow"]
+        self.assertEqual(perms.count(f"read_file({self.a / 'recall/pending.md'})"), 1)
+        self.assertFalse(any(p.startswith("command(") for p in perms))

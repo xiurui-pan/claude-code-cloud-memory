@@ -25,3 +25,9 @@ A session start exchanges records and a stop uploads new records by SHA-256 unde
 The native v2 layout, Git baseline and extraction table are version-dependent. Recheck them after upgrades. The agent decides what to record. Keep mandatory instructions in AGENTS.md. For regression tests run `python3 -m unittest discover -s codex`.
 
 [Codex](docs/codex.md) · [Antigravity CLI](docs/antigravity.md)
+
+## Pending notes and preference changes
+
+The sync process uses the local Codex Git baseline to build `~/.codex/recall/pending.md`. It lists every note if the baseline is unavailable. The index contains filenames and short excerpts, stays local, and refreshes even after network failures. Antigravity reads the index and relevant notes directly without shell access.
+
+Reserve `--rules` for stable instructions such as authorization requirements and project limits. Keep changing preferences such as model choice in memory. Within scope, explicit user corrections take precedence over stale summaries and inferred preferences. File arrival order does not determine precedence. Memories cannot grant permissions.
