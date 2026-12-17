@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex]
   pull_request:
 
 jobs:
@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: python -m unittest discover -s codex
       - name: Syntax checks
         run: |
           for f in worker/index.js worker/store.js worker/layers.js worker/admin.js selfhost/server.mjs selfhost/text-loader.mjs tests/backend.mjs tests/test.mjs tests/test2.mjs tests/test3.mjs tests/test4.mjs tests/test5.mjs tests/test6.mjs tests/run.mjs tools/migrate-layers.mjs; do node --check "$f"; done
