@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-The `codex` branch shares Codex v2 memory inputs with Antigravity CLI and other trusted devices on one private sync account. Codex performs consolidation locally. There is no Claude runtime dependency. The existing Worker and self-host backend remain compatible with the previous API. The original client documentation and releases remain on `main`.
+The `codex` branch shares Codex v2 memory inputs with Antigravity CLI, Claude Code and other trusted devices on one private sync account. Codex performs consolidation locally. There is no Claude native memory runtime dependency. The existing Worker and self-host backend remain compatible with the previous API. The original client documentation and releases remain on `main`.
 
 ## Install
 
@@ -14,6 +14,14 @@ python3 codex/install.py --url https://memory.example.org --token-file /path/to/
 
 Omit the agy option for Codex alone. Repeat it for each independent Antigravity profile. Use `--rules FILE` to include trusted local rules in both clients. Reapply the same options on upgrade. The installer writes a managed block in the user AGENTS file, enables v2, adds the note directory to writable roots and registers SessionStart and Stop commands. It asks the Codex App Server to trust the installed commands. Start a fresh session after installation. Keep old hook paths available until existing sessions have finished.
 
+Claude Code can join the same shared memory home on a machine already set up for Codex:
+
+```sh
+python3 claude/install.py --rules /path/to/local-rules.md
+```
+
+It adds SessionStart and Stop hooks, file-tool permissions for the shared memory files, and a managed block in `~/.claude/CLAUDE.md`.
+
 ## What is shared
 
 * All Markdown files in `$CODEX_HOME/memories_v2/extensions/ad_hoc/notes`, including pre-existing notes. Clients append corrections. Deleting a local file does not erase it elsewhere.
@@ -24,7 +32,7 @@ A session start exchanges records and a stop uploads new records by SHA-256 unde
 
 The native v2 layout, Git baseline and extraction table are version-dependent. Recheck them after upgrades. The agent decides what to record. Keep mandatory instructions in AGENTS.md. For regression tests run `python3 -m unittest discover -s codex`.
 
-[Codex](docs/codex.md) · [Antigravity CLI](docs/antigravity.md)
+[Codex](docs/codex.md) · [Antigravity CLI](docs/antigravity.md) · [Claude Code](docs/claude.md)
 
 ## Pending notes and preference changes
 

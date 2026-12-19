@@ -35,6 +35,23 @@ def atomic(path, text):
         Path(f.name).unlink(missing_ok=True)
 
 
+def claim(base, window=20):
+    """Collapse duplicate hook starts: one sync per window, cross-platform."""
+    lock = base / "hook.lock"
+    for _ in range(2):
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return True
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime < window:
+                    return False
+                lock.unlink()
+            except OSError:
+                return False
+    return False
+
+
 def api(path, data=None):
     cfg = json.loads((BASE / "sync.json").read_text())
     req = urllib.request.Request(
@@ -228,6 +245,10 @@ if __name__ == "__main__":
             flush = (
                 payload.get("hook_event_name", payload.get("hookEventName")) == "Stop"
             )
+            # Sub-agents and compaction can re-announce a session; one pull per
+            # window is enough, and Stop (flush) always runs to keep pushes.
+            if not flush and not claim(BASE):
+                sys.exit(0)
         for attempt in range(2):
             try:
                 report = exchange(Path(cfg["home"]), cfg["since"], flush=flush)

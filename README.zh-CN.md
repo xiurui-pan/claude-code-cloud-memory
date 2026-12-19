@@ -1,6 +1,6 @@
 # Codex 跨设备记忆同步
 
-Codex 和 Antigravity CLI 使用同一份长期笔记。各设备交换新增笔记、纠正记录和 Codex 后台提取的经验，由本机 Codex 整理摘要。保留原有云端 API，运行客户端无需 Claude。旧版本见 main 分支。
+Codex、Antigravity CLI 和 Claude Code 使用同一份长期笔记。各设备交换新增笔记、纠正记录和 Codex 后台提取的经验，由本机 Codex 整理摘要。保留原有云端 API，运行客户端无需 Claude 原生记忆。旧版本见 main 分支。
 
 ## 安装
 
@@ -12,6 +12,12 @@ python3 codex/install.py --url https://memory.example.org --token-file /path/to/
 
 仅使用 Codex 时省略最后一个选项。多个 agy 配置目录可重复传入。使用 `--rules FILE` 同时安装本机明确指令。安装程序配置用户 AGENTS.md、v2、笔记写权限和启动与结束钩子，并通过 Codex App Server 信任对应命令。打开新会话生效，旧会话退出前保留其脚本入口。
 
+Claude Code 使用同一个共享记忆目录，只需在已有 Codex 记忆的机器上运行下面的命令，把 `SessionStart`/`Stop` 钩子、文件工具权限和 `~/.claude/CLAUDE.md` 指引接入：
+
+```sh
+python3 claude/install.py --rules /path/to/local-rules.md
+```
+
 ## 日常使用
 
 启动会话时交换记忆，每轮结束时仅上传增量。可定期运行 `python3 ~/.codex/recall/recall.py --flush` 上传空闲期间产生的经验。后台稍后提取的经验在本机下次同步时上传。可运行 `python3 ~/.codex/recall/recall.py` 立即同步，在同目录 status.json 查看最近结果。
@@ -20,7 +26,7 @@ python3 codex/install.py --url https://memory.example.org --token-file /path/to/
 
 当前实现读取 Codex v2 的内部目录和提取表，升级后应复测。运行 `python3 -m unittest discover -s codex` 执行回归测试。
 
-[Codex](docs/codex.zh-CN.md) · [Antigravity CLI](docs/antigravity.zh-CN.md)
+[Codex](docs/codex.zh-CN.md) · [Antigravity CLI](docs/antigravity.zh-CN.md) · [Claude Code](docs/claude.zh-CN.md)
 
 ## 待整理笔记和规则优先级
 

@@ -127,6 +127,17 @@ class Tests(unittest.TestCase):
         self.assertIn("revised", index.read_text())
         self.assertIn("other.md", index.read_text())
 
+    def test_hook_claim(self):
+        import os
+        import time
+
+        lock = self.a / "hook.lock"
+        self.assertTrue(recall.claim(self.a))
+        self.assertFalse(recall.claim(self.a))
+        old = time.time() - 3600
+        os.utime(lock, (old, old))
+        self.assertTrue(recall.claim(self.a))
+
     def test_upgrade_rules(self):
         from install import configure_guidance, read_json
 
